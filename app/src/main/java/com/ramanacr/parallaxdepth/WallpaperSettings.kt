@@ -38,6 +38,11 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getBoolean(KEY_SUBJECT_IN_FRONT, true)
         set(value) = prefs.edit().putBoolean(KEY_SUBJECT_IN_FRONT, value).apply()
 
+    /** 0 = digital, 1 = airport split-flap board. */
+    var clockType: Int
+        get() = prefs.getInt(KEY_CLOCK_TYPE, 0)
+        set(value) = prefs.edit().putInt(KEY_CLOCK_TYPE, value).apply()
+
     /** Index into [ClockOverlay.fontOptions]. */
     var clockFont: Int
         get() = prefs.getInt(KEY_CLOCK_FONT, 0)
@@ -105,6 +110,7 @@ class WallpaperSettings(context: Context) {
         colorIndex = clockColor,
         baseline = positionToBaseline(clockPosition),
         brightBackground = brightBackground,
+        splitFlap = clockType == 1,
     )
 
     /** Pushes the current values into a renderer. */
@@ -123,6 +129,7 @@ class WallpaperSettings(context: Context) {
         const val KEY_PAGE_SCROLL = "page_scroll"
         const val KEY_SHOW_CLOCK = "show_clock"
         const val KEY_SUBJECT_IN_FRONT = "subject_in_front"
+        const val KEY_CLOCK_TYPE = "clock_type"
         const val KEY_CLOCK_FONT = "clock_font"
         const val KEY_CLOCK_COLOR = "clock_color"
         const val KEY_CLOCK_POSITION = "clock_position"

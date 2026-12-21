@@ -22,7 +22,12 @@ data class ClockStyle(
     val baseline: Float = 0.40f,
     /** For Auto colours: the picture behind the clock is bright, so use dark text. */
     val brightBackground: Boolean = false,
+    /** Airport split-flap board instead of plain digits. */
+    val splitFlap: Boolean = false,
 )
+
+/** A horizontal strip of the screen holding the clock; [top] and [height] are fractions of the screen height. */
+class ClockBand(val bitmap: Bitmap, val top: Float, val height: Float)
 
 /**
  * Draws the date and time onto a transparent, screen-sized bitmap. The renderer
@@ -38,15 +43,42 @@ class ClockOverlay(private val context: Context) {
     data class ColorOption(val label: String, val hours: Int, val minutes: Int, val date: Int)
 
     private var fontCache: List<FontOption>? = null
+    private val flip = FlipClockDrawer()
 
-    fun render(width: Int, height: Int, style: ClockStyle): Bitmap {
+    /** True while a split-flap card is moving: the renderer then redraws every frame. */
+    fun isAnimating(nowMs: Long) = flip.isAnimating(nowMs)
+
+    /**
+     * Draws the clock for a screen of [width] x [height] px, returning only the
+     * strip it occupies, so redrawing it every frame during a flip stays cheap.
+     */
+    fun render(width: Int, height: Int, style: ClockStyle, nowMs: Long): ClockBand =
+        if (style.splitFlap) renderFlip(width, height, style, nowMs) else renderDigital(width, height, style)
+
+    private fun renderFlip(width: Int, height: Int, style: ClockStyle, nowMs: Long): ClockBand {
+        val now = Date(nowMs)
+        val is24h = DateFormat.is24HourFormat(context)
+        val digits = DateFormat.format(if (is24h) "HHmm" else "hhmm", now).toString()
+        val weekday = DateFormat.format("EEE d MMM", now).toString().uppercase(Locale.getDefault())
+        val amPm = if (is24h) "" else DateFormat.format("a", now).toString().uppercase(Locale.getDefault())
+        flip.update(digits, nowMs)
+
+        val bottom = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
+        val top = (bottom - flip.measureHeight(width) - height * 0.01f).coerceAtLeast(0f)
+        val bandBottom = (bottom + height * 0.005f).coerceAtMost(height.toFloat())
+        val band = Bitmap.createBitmap(width, (bandBottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(band)
+        canvas.translate(0f, -top)
+        flip.draw(canvas, width, bottom, weekday, amPm, nowMs)
+        return ClockBand(band, top / height, band.height.toFloat() / height)
+    }
+
+    private fun renderDigital(width: Int, height: Int, style: ClockStyle): ClockBand {
         val fonts = fontCache ?: fontOptions(context).also { fontCache = it }
         val font = fonts[style.fontIndex.coerceIn(fonts.indices)]
         val colors = resolveColors(style)
         val typeface = font.load(context)
 
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
         val now = Date()
 
         val is24h = DateFormat.is24HourFormat(context)
@@ -68,6 +100,16 @@ class ClockOverlay(private val context: Context) {
         val totalWidth = timePaint.measureText(sample)
         val left = (width - totalWidth) / 2f
         val timeBaseline = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
+        val ascent = -timePaint.fontMetrics.ascent
+        val dateSize = width * 0.065f
+        val dateBaseline = timeBaseline - ascent * 0.92f - dateSize * 0.4f
+
+        // Only the strip from the top of the date to the bottom of the digits.
+        val top = (dateBaseline - dateSize * 1.2f).coerceAtLeast(0f)
+        val bottom = (timeBaseline + timePaint.fontMetrics.descent).coerceAtMost(height.toFloat())
+        val bitmap = Bitmap.createBitmap(width, (bottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.translate(0f, -top)
 
         timePaint.color = colors.hours
         canvas.drawText(hours, left, timeBaseline, timePaint)
@@ -75,17 +117,16 @@ class ClockOverlay(private val context: Context) {
         canvas.drawText(minutes, left + hoursWidth, timeBaseline, timePaint)
 
         // Date: centred above the time.
-        val ascent = -timePaint.fontMetrics.ascent
         val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = typeface
-            textSize = width * 0.065f
+            textSize = dateSize
             color = colors.date
             textAlign = Paint.Align.CENTER
             letterSpacing = 0.05f
         }
-        canvas.drawText(date, width / 2f, timeBaseline - ascent * 0.92f - datePaint.textSize * 0.4f, datePaint)
+        canvas.drawText(date, width / 2f, dateBaseline, datePaint)
 
-        return bitmap
+        return ClockBand(bitmap, top / height, bitmap.height.toFloat() / height)
     }
 
     private fun resolveColors(style: ClockStyle): ColorOption {

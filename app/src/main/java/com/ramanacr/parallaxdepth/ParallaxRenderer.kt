@@ -73,9 +73,11 @@ class ParallaxRenderer(
 
     private var imageLayers = emptyList<LayerGl>() // sorted far to near
     private var clockTexture = 0
-    private var clockAspect = 1f
+    private var clockTop = 0f     // strip position, fractions of screen height
+    private var clockHeight = 0f
     private var clockDrawnMinute = -1L
     private var clockDrawnVersion = -1
+    private var clockWasAnimating = false
 
     private var program = 0
     private var aPos = 0
@@ -154,12 +156,27 @@ class ParallaxRenderer(
 
         for (l in imageLayers) {
             if (!clockDone && l.depth > clockSlot) {
-                drawQuad(clockTexture, clockAspect, CLOCK_DEPTH)
+                drawClock()
                 clockDone = true
             }
             drawQuad(l.texture, l.aspect, l.depth)
         }
-        if (!clockDone) drawQuad(clockTexture, clockAspect, CLOCK_DEPTH)
+        if (!clockDone) drawClock()
+    }
+
+    /** The clock strip: full width, [clockTop]..+[clockHeight], moving with the clock's depth. */
+    private fun drawClock() {
+        val parallax = CLOCK_DEPTH - FOCUS_DEPTH
+        val zoom = 1f + abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)
+        val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
+        val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
+        val oy = smoothY * parallax * MAX_SHIFT * intensity
+        val centreY = 1f - 2f * (clockTop + clockHeight / 2f) // clip space, +1 = top
+
+        GLES20.glUniform2f(uScale, zoom, clockHeight * zoom)
+        GLES20.glUniform2f(uOffset, ox, centreY * zoom + oy)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, clockTexture)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
     private fun drawQuad(texture: Int, aspect: Float, depth: Float) {
@@ -217,23 +234,31 @@ class ParallaxRenderer(
         smoothPage += (pageOffset - smoothPage) * a
     }
 
-    /** Redraws the clock texture when the minute or the clock style changes. */
+    /** Redraws the clock when the minute or style changes, and every frame while cards flip. */
     private fun updateClockIfNeeded() {
         val style = clockStyle
         if (!style.visible || surfaceWidth == 0 || clockTexture == 0) return
-        val minute = System.currentTimeMillis() / 60_000L
+        val nowMs = System.currentTimeMillis()
+        val minute = nowMs / 60_000L
         val version = clockStyleVersion
-        if (minute == clockDrawnMinute && version == clockDrawnVersion) return
+        val animating = clock.isAnimating(nowMs)
+        // One more draw after the last flip frame, so the cards settle exactly.
+        val settling = clockWasAnimating && !animating
+        clockWasAnimating = animating
+        if (minute == clockDrawnMinute && version == clockDrawnVersion && !animating && !settling) return
 
         // Draw at most ~1080 px wide; it is scaled to the screen anyway.
         val scale = minOf(1f, CLOCK_MAX_WIDTH.toFloat() / surfaceWidth)
         val w = (surfaceWidth * scale).toInt().coerceAtLeast(1)
         val h = (surfaceHeight * scale).toInt().coerceAtLeast(1)
-        val bitmap = clock.render(w, h, style)
+        val band = clock.render(w, h, style, nowMs)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, clockTexture)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
-        clockAspect = w.toFloat() / h
-        bitmap.recycle()
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, band.bitmap, 0)
+        clockTop = band.top
+        clockHeight = band.height
+        band.bitmap.recycle()
+        // A new minute starts the flip: keep redrawing from the next frame.
+        clockWasAnimating = clock.isAnimating(nowMs)
 
         clockDrawnMinute = minute
         clockDrawnVersion = version

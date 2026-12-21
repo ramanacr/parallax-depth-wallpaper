@@ -103,6 +103,12 @@
             android:text="@string/subject_in_front"
             android:textColor="@color/text" />
 
+        <Spinner
+            android:id="@+id/clockType"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:contentDescription="@string/clock_style" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

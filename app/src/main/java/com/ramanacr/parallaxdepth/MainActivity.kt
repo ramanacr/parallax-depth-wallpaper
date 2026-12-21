@@ -75,17 +75,30 @@ class MainActivity : Activity() {
             clockOptions.visibility = if (checked) View.VISIBLE else View.GONE
         }
 
-        bindSpinner(
+        val fontSpinner = bindSpinner(
             R.id.clockFont,
             ClockOverlay.fontOptions(this).map { "Font: ${it.label}" },
             settings.clockFont,
         ) { settings.clockFont = it }
 
-        bindSpinner(
+        val colorSpinner = bindSpinner(
             R.id.clockColor,
             ClockOverlay.COLORS.map { it.label },
             settings.clockColor,
         ) { settings.clockColor = it }
+
+        // The split-flap board has its own fixed look, so font and colours don't apply.
+        fun syncStyleControls() {
+            val digital = settings.clockType == 0
+            fontSpinner.isEnabled = digital
+            colorSpinner.isEnabled = digital
+        }
+        bindSpinner(
+            R.id.clockType,
+            listOf("Style: Digital", "Style: Split-flap"),
+            settings.clockType,
+        ) { settings.clockType = it; syncStyleControls() }
+        syncStyleControls()
 
         findViewById<Button>(R.id.setWallpaper).setOnClickListener { openWallpaperPicker() }
     }
@@ -167,7 +180,7 @@ class MainActivity : Activity() {
             }
         }
 
-    private fun bindSpinner(id: Int, labels: List<String>, initial: Int, save: (Int) -> Unit) {
+    private fun bindSpinner(id: Int, labels: List<String>, initial: Int, save: (Int) -> Unit): Spinner =
         findViewById<Spinner>(id).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
             setSelection(initial.coerceIn(labels.indices), false)
@@ -179,7 +192,6 @@ class MainActivity : Activity() {
                 override fun onNothingSelected(parent: AdapterView<*>) = Unit
             }
         }
-    }
 
     /** Opens the system preview for this wallpaper; falls back to the general picker. */
     private fun openWallpaperPicker() {
