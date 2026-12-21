@@ -2,6 +2,7 @@ package com.ramanacr.parallaxdepth
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.File
 
 /**
  * User settings shared by the wallpaper service and the settings screen.
@@ -27,27 +28,92 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getBoolean(KEY_PAGE_SCROLL, true)
         set(value) = prefs.edit().putBoolean(KEY_PAGE_SCROLL, value).apply()
 
-    /** Draw the date and time between the layers. */
+    /** Draw the date and time. */
     var showClock: Boolean
         get() = prefs.getBoolean(KEY_SHOW_CLOCK, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_CLOCK, value).apply()
+
+    /** The subject covers the clock (depth effect); off = clock on top of everything. */
+    var subjectInFront: Boolean
+        get() = prefs.getBoolean(KEY_SUBJECT_IN_FRONT, true)
+        set(value) = prefs.edit().putBoolean(KEY_SUBJECT_IN_FRONT, value).apply()
 
     /** Index into [ClockOverlay.fontOptions]. */
     var clockFont: Int
         get() = prefs.getInt(KEY_CLOCK_FONT, 0)
         set(value) = prefs.edit().putInt(KEY_CLOCK_FONT, value).apply()
 
-    /** Index into [ClockOverlay.COLORS]. */
+    /** Index into [ClockOverlay.COLORS]; 0 = Auto. */
     var clockColor: Int
-        get() = prefs.getInt(KEY_CLOCK_COLOR, 3)
+        get() = prefs.getInt(KEY_CLOCK_COLOR, 0)
         set(value) = prefs.edit().putInt(KEY_CLOCK_COLOR, value).apply()
+
+    /** 0..100: clock height on screen, top to bottom. */
+    var clockPosition: Int
+        get() = prefs.getInt(KEY_CLOCK_POSITION, baselineToPosition(0.40f))
+        set(value) = prefs.edit().putInt(KEY_CLOCK_POSITION, value.coerceIn(0, 100)).apply()
+
+    /** The current picture is bright behind the clock (for Auto colours). */
+    var brightBackground: Boolean
+        get() = prefs.getBoolean(KEY_BRIGHT, false)
+        set(value) = prefs.edit().putBoolean(KEY_BRIGHT, value).apply()
+
+    /** Layer files of the user's own photo, or empty for the built-in sample. */
+    var customBack: String
+        get() = prefs.getString(KEY_CUSTOM_BACK, "") ?: ""
+        private set(value) = prefs.edit().putString(KEY_CUSTOM_BACK, value).apply()
+
+    var customFront: String
+        get() = prefs.getString(KEY_CUSTOM_FRONT, "") ?: ""
+        private set(value) = prefs.edit().putString(KEY_CUSTOM_FRONT, value).apply()
+
+    /** Makes a built [SceneBuilder.Scene] the current wallpaper picture. */
+    fun useScene(scene: SceneBuilder.Scene) {
+        prefs.edit()
+            .putString(KEY_CUSTOM_BACK, scene.backPath)
+            .putString(KEY_CUSTOM_FRONT, scene.frontPath ?: "")
+            .putInt(KEY_CLOCK_POSITION, baselineToPosition(scene.clockBaseline))
+            .putBoolean(KEY_BRIGHT, scene.brightBehindClock)
+            .putBoolean(KEY_SUBJECT_IN_FRONT, scene.frontPath != null)
+            .apply()
+    }
+
+    fun useSample() {
+        prefs.edit()
+            .putString(KEY_CUSTOM_BACK, "")
+            .putString(KEY_CUSTOM_FRONT, "")
+            .putInt(KEY_CLOCK_POSITION, baselineToPosition(0.40f))
+            .putBoolean(KEY_BRIGHT, false)
+            .putBoolean(KEY_SUBJECT_IN_FRONT, true)
+            .apply()
+    }
+
+    fun layers(): List<Layer> {
+        val back = customBack
+        if (back.isEmpty() || !File(back).exists()) return ParallaxRenderer.SAMPLE_LAYERS
+        val front = customFront
+        return buildList {
+            add(Layer(back, 0.0f, isFile = true))
+            if (front.isNotEmpty() && File(front).exists()) add(Layer(front, 1.0f, isFile = true))
+        }
+    }
+
+    fun clockStyle() = ClockStyle(
+        visible = showClock,
+        onTop = !subjectInFront,
+        fontIndex = clockFont,
+        colorIndex = clockColor,
+        baseline = positionToBaseline(clockPosition),
+        brightBackground = brightBackground,
+    )
 
     /** Pushes the current values into a renderer. */
     fun applyTo(renderer: ParallaxRenderer) {
         renderer.intensity = intensity / 100f
         renderer.smoothing = smoothing / 100f
         renderer.pageScrollEnabled = pageScroll
-        renderer.setClockStyle(showClock, clockFont, clockColor)
+        renderer.setLayers(layers())
+        renderer.setClockStyle(clockStyle())
     }
 
     companion object {
@@ -56,7 +122,18 @@ class WallpaperSettings(context: Context) {
         const val KEY_SMOOTHING = "smoothing"
         const val KEY_PAGE_SCROLL = "page_scroll"
         const val KEY_SHOW_CLOCK = "show_clock"
+        const val KEY_SUBJECT_IN_FRONT = "subject_in_front"
         const val KEY_CLOCK_FONT = "clock_font"
         const val KEY_CLOCK_COLOR = "clock_color"
+        const val KEY_CLOCK_POSITION = "clock_position"
+        const val KEY_BRIGHT = "bright_background"
+        const val KEY_CUSTOM_BACK = "custom_back"
+        const val KEY_CUSTOM_FRONT = "custom_front"
+
+        private const val SPAN = ClockOverlay.MAX_BASELINE - ClockOverlay.MIN_BASELINE
+
+        fun positionToBaseline(position: Int) = ClockOverlay.MIN_BASELINE + SPAN * position / 100f
+        fun baselineToPosition(baseline: Float) =
+            ((baseline - ClockOverlay.MIN_BASELINE) / SPAN * 100f).toInt().coerceIn(0, 100)
     }
 }

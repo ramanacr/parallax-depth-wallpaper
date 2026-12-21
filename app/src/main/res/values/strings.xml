@@ -4,6 +4,11 @@
     <string name="intensity">Depth intensity</string>
     <string name="smoothing">Motion smoothing</string>
     <string name="page_scroll">Pan with home screen pages</string>
+    <string name="choose_photo">Choose photo</string>
+    <string name="use_sample">Use sample</string>
+    <string name="working">Finding the subject…</string>
+    <string name="subject_in_front">Subject in front of clock</string>
+    <string name="clock_position">Clock position</string>
     <string name="show_clock">Show date and time</string>
     <string name="clock_font">Clock font</string>
     <string name="clock_color">Clock colours</string>

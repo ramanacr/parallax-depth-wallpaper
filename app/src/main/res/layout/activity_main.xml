@@ -12,11 +12,36 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="20dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/choosePhoto"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="2"
+                android:text="@string/choose_photo" />
+
+            <Button
+                android:id="@+id/useSample"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:text="@string/use_sample" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/sensorWarning"
@@ -69,6 +94,30 @@
             android:id="@+id/clockOptions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <Switch
+            android:id="@+id/subjectInFront"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/subject_in_front"
+            android:textColor="@color/text" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/clock_position"
+            android:textColor="@color/text" />
+
+        <SeekBar
+            android:id="@+id/clockPosition"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:max="100" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <Spinner
@@ -85,6 +134,7 @@
                 android:layout_weight="1"
                 android:contentDescription="@string/clock_color" />
         </LinearLayout>
+        </LinearLayout>
 
         <Button
             android:id="@+id/setWallpaper"
@@ -95,4 +145,5 @@
             android:text="@string/set_wallpaper"
             android:textColor="@color/panel" />
     </LinearLayout>
+    </ScrollView>
 </LinearLayout>

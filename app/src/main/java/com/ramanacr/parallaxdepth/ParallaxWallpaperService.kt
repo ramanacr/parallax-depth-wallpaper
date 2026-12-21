@@ -31,7 +31,7 @@ class ParallaxWallpaperService : WallpaperService() {
             val ctx = this@ParallaxWallpaperService
             settings = WallpaperSettings(ctx)
             tilt = TiltSensor(ctx)
-            renderer = ParallaxRenderer(ctx, tilt)
+            renderer = ParallaxRenderer(ctx, tilt, settings.layers())
             settings.applyTo(renderer)
             settings.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
 

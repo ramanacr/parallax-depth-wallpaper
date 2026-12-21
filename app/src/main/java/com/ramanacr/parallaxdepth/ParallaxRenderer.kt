@@ -8,6 +8,8 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.os.SystemClock
 import android.util.Log
+import java.io.File
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -19,23 +21,23 @@ import kotlin.math.max
 
 /**
  * One image layer of the scene.
+ * @param path an asset path, or an absolute file path when [isFile] is true.
  * @param depth 0 = far background, 1 = nearest foreground.
  */
-data class Layer(val assetPath: String, val depth: Float)
+data class Layer(val path: String, val depth: Float, val isFile: Boolean = false)
 
 /**
- * Draws a stack of image layers, shifting each one by an amount that depends on
- * its depth and the current phone tilt. Layers in front of the focus plane move
- * one way and layers behind it move the other, which reads as 3D depth.
+ * Draws a stack of image layers plus a clock layer, shifting each one by an
+ * amount that depends on its depth and the current phone tilt. Layers in front
+ * of the focus plane move one way and layers behind it move the other, which
+ * reads as 3D depth.
  *
  * Used both by the live wallpaper and by the preview in the settings screen.
  */
 class ParallaxRenderer(
     private val context: Context,
     private val tilt: TiltSensor,
-    private val layers: List<Layer> = DEFAULT_LAYERS,
-    /** Where the clock sits in the stack; layers nearer than this overlap it. */
-    private val clockDepth: Float = DEFAULT_CLOCK_DEPTH,
+    layers: List<Layer> = SAMPLE_LAYERS,
 ) : GLSurfaceView.Renderer {
 
     private val clock = ClockOverlay(context)
@@ -48,33 +50,41 @@ class ParallaxRenderer(
     /** Home-screen page position from the launcher, 0..1. */
     @Volatile var pageOffset = 0.5f
 
+    /** New layers to load on the GL thread, or null when nothing changed. */
+    @Volatile private var pendingLayers: List<Layer>? = layers
+    @Volatile private var currentLayers: List<Layer> = emptyList()
+
+    /** Swaps the scene; the textures are reloaded on the GL thread. */
+    fun setLayers(layers: List<Layer>, force: Boolean = false) {
+        if (force || layers != (pendingLayers ?: currentLayers)) pendingLayers = layers
+    }
+
     // Clock style, written from the UI thread; the version tells the GL thread to redraw it.
-    @Volatile private var showClock = true
-    @Volatile private var clockFont = 0
-    @Volatile private var clockColor = 0
+    @Volatile private var clockStyle = ClockStyle()
     @Volatile private var clockStyleVersion = 0
 
-    fun setClockStyle(show: Boolean, font: Int, color: Int) {
-        showClock = show
-        clockFont = font
-        clockColor = color
+    fun setClockStyle(style: ClockStyle) {
+        if (style == clockStyle) return
+        clockStyle = style
         clockStyleVersion++
     }
 
-    private class LayerGl(val depth: Float, var texture: Int, var aspect: Float, val isClock: Boolean = false)
+    private class LayerGl(val depth: Float, val texture: Int, val aspect: Float)
 
-    private var glLayers = emptyList<LayerGl>()
-    private var clockLayer: LayerGl? = null
+    private var imageLayers = emptyList<LayerGl>() // sorted far to near
+    private var clockTexture = 0
+    private var clockAspect = 1f
     private var clockDrawnMinute = -1L
     private var clockDrawnVersion = -1
-    private var surfaceWidth = 0
-    private var surfaceHeight = 0
+
     private var program = 0
     private var aPos = 0
     private var aUv = 0
     private var uScale = 0
     private var uOffset = 0
     private var uTex = 0
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
     private var screenAspect = 1f
 
     private var smoothX = 0f
@@ -99,12 +109,11 @@ class ParallaxRenderer(
         uOffset = GLES20.glGetUniformLocation(program, "uOffset")
         uTex = GLES20.glGetUniformLocation(program, "uTex")
 
-        val maxSize = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
-        val images = layers.mapNotNull { layer -> loadTexture(layer, minOf(maxSize, MAX_TEXTURE_SIDE)) }
-        val clockGl = LayerGl(clockDepth, newTexture(), 1f, isClock = true)
-        clockLayer = clockGl
-        clockDrawnMinute = -1L // force a redraw into the new texture
-        glLayers = (images + clockGl).sortedBy { it.depth } // draw far to near
+        pendingLayers?.let { currentLayers = it }
+        pendingLayers = null
+        imageLayers = loadLayers(currentLayers)
+        clockTexture = newTexture()
+        clockDrawnMinute = -1L
 
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -115,13 +124,14 @@ class ParallaxRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES20.glViewport(0, 0, width, height)
-        screenAspect = width.toFloat() / max(height, 1)
         surfaceWidth = width
         surfaceHeight = height
+        screenAspect = width.toFloat() / max(height, 1)
         clockDrawnMinute = -1L // size changed: redraw the clock
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        swapLayersIfNeeded()
         updateMotion()
         updateClockIfNeeded()
 
@@ -137,35 +147,61 @@ class ParallaxRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTex, 0)
 
-        val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
+        val style = clockStyle
+        // On top of everything, or tucked behind the layers nearer than CLOCK_DEPTH.
+        val clockSlot = if (style.onTop) Float.MAX_VALUE else CLOCK_DEPTH
+        var clockDone = !(style.visible && clockDrawnMinute >= 0)
 
-        for (l in glLayers) {
-            if (l.isClock && (!showClock || clockDrawnMinute < 0)) continue
-
-            // Signed distance from the focus plane decides direction and amount.
-            val parallax = l.depth - FOCUS_DEPTH
-            val reach = abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)
-
-            // Cover the screen, then zoom just enough that edges never show.
-            var sx: Float
-            var sy: Float
-            if (l.aspect > screenAspect) {
-                sx = l.aspect / screenAspect; sy = 1f
-            } else {
-                sx = 1f; sy = screenAspect / l.aspect
+        for (l in imageLayers) {
+            if (!clockDone && l.depth > clockSlot) {
+                drawQuad(clockTexture, clockAspect, CLOCK_DEPTH)
+                clockDone = true
             }
-            val zoom = 1f + reach
-            sx *= zoom
-            sy *= zoom
-
-            val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
-            val oy = smoothY * parallax * MAX_SHIFT * intensity
-
-            GLES20.glUniform2f(uScale, sx, sy)
-            GLES20.glUniform2f(uOffset, ox, oy)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, l.texture)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            drawQuad(l.texture, l.aspect, l.depth)
         }
+        if (!clockDone) drawQuad(clockTexture, clockAspect, CLOCK_DEPTH)
+    }
+
+    private fun drawQuad(texture: Int, aspect: Float, depth: Float) {
+        // Signed distance from the focus plane decides direction and amount.
+        val parallax = depth - FOCUS_DEPTH
+        val reach = abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)
+
+        // Cover the screen, then zoom just enough that edges never show.
+        var sx: Float
+        var sy: Float
+        if (aspect > screenAspect) {
+            sx = aspect / screenAspect; sy = 1f
+        } else {
+            sx = 1f; sy = screenAspect / aspect
+        }
+        val zoom = 1f + reach
+        sx *= zoom
+        sy *= zoom
+
+        val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
+        val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
+        val oy = smoothY * parallax * MAX_SHIFT * intensity
+
+        GLES20.glUniform2f(uScale, sx, sy)
+        GLES20.glUniform2f(uOffset, ox, oy)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+    }
+
+    private fun swapLayersIfNeeded() {
+        val next = pendingLayers ?: return
+        pendingLayers = null
+        val old = imageLayers
+        imageLayers = loadLayers(next)
+        currentLayers = next
+        if (old.isNotEmpty()) GLES20.glDeleteTextures(old.size, old.map { it.texture }.toIntArray(), 0)
+    }
+
+    private fun loadLayers(layers: List<Layer>): List<LayerGl> {
+        val maxSize = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
+        return layers.sortedBy { it.depth }
+            .mapNotNull { loadTexture(it, minOf(maxSize, MAX_TEXTURE_SIDE)) }
     }
 
     /** Eases the displayed tilt towards the sensor value, independent of frame rate. */
@@ -183,8 +219,8 @@ class ParallaxRenderer(
 
     /** Redraws the clock texture when the minute or the clock style changes. */
     private fun updateClockIfNeeded() {
-        val target = clockLayer ?: return
-        if (!showClock || surfaceWidth == 0) return
+        val style = clockStyle
+        if (!style.visible || surfaceWidth == 0 || clockTexture == 0) return
         val minute = System.currentTimeMillis() / 60_000L
         val version = clockStyleVersion
         if (minute == clockDrawnMinute && version == clockDrawnVersion) return
@@ -193,10 +229,10 @@ class ParallaxRenderer(
         val scale = minOf(1f, CLOCK_MAX_WIDTH.toFloat() / surfaceWidth)
         val w = (surfaceWidth * scale).toInt().coerceAtLeast(1)
         val h = (surfaceHeight * scale).toInt().coerceAtLeast(1)
-        val bitmap = clock.render(w, h, clockFont, clockColor)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, target.texture)
+        val bitmap = clock.render(w, h, style)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, clockTexture)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
-        target.aspect = w.toFloat() / h
+        clockAspect = w.toFloat() / h
         bitmap.recycle()
 
         clockDrawnMinute = minute
@@ -215,7 +251,7 @@ class ParallaxRenderer(
     }
 
     private fun loadTexture(layer: Layer, maxSide: Int): LayerGl? {
-        val bitmap = decodeAsset(layer.assetPath, maxSide) ?: return null
+        val bitmap = decode(layer, maxSide) ?: return null
         val texture = newTexture()
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         val aspect = bitmap.width.toFloat() / bitmap.height
@@ -223,18 +259,21 @@ class ParallaxRenderer(
         return LayerGl(layer.depth, texture, aspect)
     }
 
-    private fun decodeAsset(path: String, maxSide: Int): Bitmap? = try {
+    private fun decode(layer: Layer, maxSide: Int): Bitmap? = try {
+        fun open(): InputStream =
+            if (layer.isFile) File(layer.path).inputStream() else context.assets.open(layer.path)
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.assets.open(path).use { BitmapFactory.decodeStream(it, null, bounds) }
+        open().use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        context.assets.open(path).use { BitmapFactory.decodeStream(it, null, opts) }
+        open().use { BitmapFactory.decodeStream(it, null, opts) }
     } catch (e: Exception) {
-        Log.e(TAG, "Could not load layer $path", e)
+        Log.e(TAG, "Could not load layer ${layer.path}", e)
         null
     }
 
@@ -267,16 +306,14 @@ class ParallaxRenderer(
         private const val TAG = "ParallaxRenderer"
 
         /** Built-in demo scene, back to front. */
-        val DEFAULT_LAYERS = listOf(
+        val SAMPLE_LAYERS = listOf(
             Layer("layers/sample/back.png", 0.0f),
             Layer("layers/sample/mid.png", 0.45f),
             Layer("layers/sample/front.png", 1.0f),
         )
 
-        /** Clock sits behind the trees but in front of the mountains in the sample. */
-        const val DEFAULT_CLOCK_DEPTH = 0.7f
-
-        private const val CLOCK_MAX_WIDTH = 1080
+        /** Depth of the clock: layers nearer than this draw in front of it. */
+        const val CLOCK_DEPTH = 0.7f
 
         /** Depth that stays still; nearer layers move one way, farther the other. */
         private const val FOCUS_DEPTH = 0.4f
@@ -289,6 +326,8 @@ class ParallaxRenderer(
 
         /** Cap texture size to keep memory reasonable on big-screen phones. */
         private const val MAX_TEXTURE_SIDE = 2048
+
+        private const val CLOCK_MAX_WIDTH = 1080
 
         private const val STRIDE = 4 * 4
 

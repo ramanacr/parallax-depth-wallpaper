@@ -10,6 +10,20 @@ import android.text.format.DateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Everything that decides how the clock looks. Equal styles draw the same clock. */
+data class ClockStyle(
+    val visible: Boolean = true,
+    /** Draw the clock over every layer instead of behind the subject. */
+    val onTop: Boolean = false,
+    val fontIndex: Int = 0,
+    /** Index into [ClockOverlay.COLORS]; 0 = Auto. */
+    val colorIndex: Int = 0,
+    /** Baseline of the time digits, as a fraction of the screen height. */
+    val baseline: Float = 0.40f,
+    /** For Auto colours: the picture behind the clock is bright, so use dark text. */
+    val brightBackground: Boolean = false,
+)
+
 /**
  * Draws the date and time onto a transparent, screen-sized bitmap. The renderer
  * puts that bitmap between two image layers, so the foreground can overlap
@@ -23,10 +37,12 @@ class ClockOverlay(private val context: Context) {
     /** Colour presets: hours, minutes, date. */
     data class ColorOption(val label: String, val hours: Int, val minutes: Int, val date: Int)
 
-    fun render(width: Int, height: Int, fontIndex: Int, colorIndex: Int): Bitmap {
-        val fonts = fontOptions(context)
-        val font = fonts[fontIndex.coerceIn(fonts.indices)]
-        val colors = COLORS[colorIndex.coerceIn(COLORS.indices)]
+    private var fontCache: List<FontOption>? = null
+
+    fun render(width: Int, height: Int, style: ClockStyle): Bitmap {
+        val fonts = fontCache ?: fontOptions(context).also { fontCache = it }
+        val font = fonts[style.fontIndex.coerceIn(fonts.indices)]
+        val colors = resolveColors(style)
         val typeface = font.load(context)
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -51,7 +67,7 @@ class ClockOverlay(private val context: Context) {
         val hoursWidth = timePaint.measureText(hours)
         val totalWidth = timePaint.measureText(sample)
         val left = (width - totalWidth) / 2f
-        val timeBaseline = height * 0.40f
+        val timeBaseline = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
 
         timePaint.color = colors.hours
         canvas.drawText(hours, left, timeBaseline, timePaint)
@@ -72,8 +88,22 @@ class ClockOverlay(private val context: Context) {
         return bitmap
     }
 
+    private fun resolveColors(style: ClockStyle): ColorOption {
+        val index = style.colorIndex.coerceIn(COLORS.indices)
+        if (index != AUTO) return COLORS[index]
+        return if (style.brightBackground) AUTO_ON_BRIGHT else AUTO_ON_DARK
+    }
+
     companion object {
+        const val MIN_BASELINE = 0.22f
+        const val MAX_BASELINE = 0.70f
+        private const val AUTO = 0
+
+        private val AUTO_ON_DARK = ColorOption("", 0xFFFFB347.toInt(), Color.WHITE, Color.WHITE)
+        private val AUTO_ON_BRIGHT = ColorOption("", 0xFF0B8048.toInt(), 0xFF141414.toInt(), 0xFF141414.toInt())
+
         val COLORS = listOf(
+            ColorOption("Auto colours", 0, 0, 0), // resolved per picture
             ColorOption("White", Color.WHITE, Color.WHITE, Color.WHITE),
             ColorOption("Black", Color.BLACK, Color.BLACK, Color.BLACK),
             ColorOption("Green + black", 0xFF0B8048.toInt(), Color.BLACK, Color.BLACK),

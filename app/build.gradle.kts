@@ -38,6 +38,6 @@ android {
 }
 
 dependencies {
-    // Intentionally dependency-free for step 1: the wallpaper uses only the
-    // Android framework (WallpaperService, GLES20, SensorManager).
+    // On-device subject cut-out for the user's own photos (model delivered by Google Play services).
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
 }

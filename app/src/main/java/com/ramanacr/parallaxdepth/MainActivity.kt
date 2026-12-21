@@ -6,7 +6,9 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -17,21 +19,27 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** Settings screen with a live preview and a button to apply the wallpaper. */
+/** Settings screen with a live preview, photo picker and a button to apply the wallpaper. */
 class MainActivity : Activity() {
 
     private lateinit var preview: GLSurfaceView
     private lateinit var tilt: TiltSensor
     private lateinit var renderer: ParallaxRenderer
     private lateinit var settings: WallpaperSettings
+    private lateinit var sceneBuilder: SceneBuilder
+
+    private lateinit var chooseButton: Button
+    private lateinit var subjectSwitch: Switch
+    private lateinit var positionBar: SeekBar
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         settings = WallpaperSettings(this)
+        sceneBuilder = SceneBuilder(this)
         tilt = TiltSensor(this)
-        renderer = ParallaxRenderer(this, tilt)
+        renderer = ParallaxRenderer(this, tilt, settings.layers())
         settings.applyTo(renderer)
 
         preview = findViewById<GLSurfaceView>(R.id.preview).apply {
@@ -45,26 +53,26 @@ class MainActivity : Activity() {
             findViewById<TextView>(R.id.sensorWarning).visibility = View.VISIBLE
         }
 
-        bindSeekBar(R.id.intensity, settings.intensity) { settings.intensity = it }
-        bindSeekBar(R.id.smoothing, settings.smoothing) { settings.smoothing = it }
-
-        findViewById<Switch>(R.id.pageScroll).apply {
-            isChecked = settings.pageScroll
-            setOnCheckedChangeListener { _, checked ->
-                settings.pageScroll = checked
-                settings.applyTo(renderer)
-            }
+        chooseButton = findViewById(R.id.choosePhoto)
+        chooseButton.setOnClickListener { pickPhoto() }
+        findViewById<Button>(R.id.useSample).setOnClickListener {
+            settings.useSample()
+            refreshControls()
+            settings.applyTo(renderer)
         }
 
+        bindSeekBar(R.id.intensity, settings.intensity) { settings.intensity = it }
+        bindSeekBar(R.id.smoothing, settings.smoothing) { settings.smoothing = it }
+        positionBar = bindSeekBar(R.id.clockPosition, settings.clockPosition) { settings.clockPosition = it }
+
+        bindSwitch(R.id.pageScroll, settings.pageScroll) { settings.pageScroll = it }
+        subjectSwitch = bindSwitch(R.id.subjectInFront, settings.subjectInFront) { settings.subjectInFront = it }
+
         val clockOptions = findViewById<View>(R.id.clockOptions)
-        findViewById<Switch>(R.id.showClock).apply {
-            isChecked = settings.showClock
-            clockOptions.visibility = if (isChecked) View.VISIBLE else View.GONE
-            setOnCheckedChangeListener { _, checked ->
-                settings.showClock = checked
-                clockOptions.visibility = if (checked) View.VISIBLE else View.GONE
-                settings.applyTo(renderer)
-            }
+        clockOptions.visibility = if (settings.showClock) View.VISIBLE else View.GONE
+        bindSwitch(R.id.showClock, settings.showClock) { checked ->
+            settings.showClock = checked
+            clockOptions.visibility = if (checked) View.VISIBLE else View.GONE
         }
 
         bindSpinner(
@@ -82,21 +90,61 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.setWallpaper).setOnClickListener { openWallpaperPicker() }
     }
 
-    private fun bindSpinner(id: Int, labels: List<String>, initial: Int, save: (Int) -> Unit) {
-        findViewById<Spinner>(id).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
-            setSelection(initial.coerceIn(labels.indices), false)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, rowId: Long) {
-                    save(position)
-                    settings.applyTo(renderer)
-                }
-                override fun onNothingSelected(parent: AdapterView<*>) = Unit
+    // --- Photo picking ---------------------------------------------------------------
+
+    private fun pickPhoto() {
+        val intent = if (Build.VERSION.SDK_INT >= 33) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_PHOTO)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "No photo picker on this device", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode != REQUEST_PHOTO || resultCode != RESULT_OK || uri == null) return
+
+        setBusy(true)
+        val metrics = resources.displayMetrics
+        val aspect = minOf(metrics.widthPixels, metrics.heightPixels).toFloat() /
+            maxOf(metrics.widthPixels, metrics.heightPixels)
+        sceneBuilder.build(uri, aspect) { result ->
+            if (isDestroyed) return@build
+            setBusy(false)
+            result.onSuccess { scene ->
+                settings.useScene(scene)
+                refreshControls()
+                settings.applyTo(renderer)
+                scene.note?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+            }.onFailure {
+                Toast.makeText(this, "Couldn't open that photo", Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    private fun bindSeekBar(id: Int, initial: Int, save: (Int) -> Unit) {
+    private fun setBusy(busy: Boolean) {
+        chooseButton.isEnabled = !busy
+        chooseButton.setText(if (busy) R.string.working else R.string.choose_photo)
+    }
+
+    /** Controls that a new picture changes automatically. */
+    private fun refreshControls() {
+        positionBar.progress = settings.clockPosition
+        subjectSwitch.isChecked = settings.subjectInFront
+    }
+
+    // --- Control helpers -------------------------------------------------------------
+
+    private fun bindSeekBar(id: Int, initial: Int, save: (Int) -> Unit): SeekBar =
         findViewById<SeekBar>(id).apply {
             progress = initial
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -108,6 +156,28 @@ class MainActivity : Activity() {
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
+        }
+
+    private fun bindSwitch(id: Int, initial: Boolean, save: (Boolean) -> Unit): Switch =
+        findViewById<Switch>(id).apply {
+            isChecked = initial
+            setOnCheckedChangeListener { _, checked ->
+                save(checked)
+                settings.applyTo(renderer)
+            }
+        }
+
+    private fun bindSpinner(id: Int, labels: List<String>, initial: Int, save: (Int) -> Unit) {
+        findViewById<Spinner>(id).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+            setSelection(initial.coerceIn(labels.indices), false)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, rowId: Long) {
+                    save(position)
+                    settings.applyTo(renderer)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>) = Unit
+            }
         }
     }
 
@@ -138,5 +208,9 @@ class MainActivity : Activity() {
         preview.onPause()
         tilt.stop()
         super.onPause()
+    }
+
+    private companion object {
+        const val REQUEST_PHOTO = 1
     }
 }
