@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/panel"
+    android:orientation="vertical">
+
+    <!-- Live preview: the same renderer the wallpaper uses. -->
+    <android.opengl.GLSurfaceView
+        android:id="@+id/preview"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/sensorWarning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:text="@string/no_sensor"
+            android:textColor="@color/accent"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/intensity"
+            android:textColor="@color/text" />
+
+        <SeekBar
+            android:id="@+id/intensity"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:max="100" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/smoothing"
+            android:textColor="@color/text" />
+
+        <SeekBar
+            android:id="@+id/smoothing"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:max="100" />
+
+        <Switch
+            android:id="@+id/pageScroll"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/page_scroll"
+            android:textColor="@color/text" />
+
+        <Switch
+            android:id="@+id/showClock"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/show_clock"
+            android:textColor="@color/text" />
+
+        <LinearLayout
+            android:id="@+id/clockOptions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Spinner
+                android:id="@+id/clockFont"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:contentDescription="@string/clock_font" />
+
+            <Spinner
+                android:id="@+id/clockColor"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:contentDescription="@string/clock_color" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/setWallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="@color/accent"
+            android:text="@string/set_wallpaper"
+            android:textColor="@color/panel" />
+    </LinearLayout>
+</LinearLayout>

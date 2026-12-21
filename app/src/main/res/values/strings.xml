@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Parallax Depth</string>
+    <string name="wallpaper_description">Layered 3D wallpaper that moves as you tilt your phone.</string>
+    <string name="intensity">Depth intensity</string>
+    <string name="smoothing">Motion smoothing</string>
+    <string name="page_scroll">Pan with home screen pages</string>
+    <string name="show_clock">Show date and time</string>
+    <string name="clock_font">Clock font</string>
+    <string name="clock_color">Clock colours</string>
+    <string name="set_wallpaper">Set as wallpaper</string>
+    <string name="no_sensor">This device has no motion sensor, so the wallpaper will stay still.</string>
+</resources>
