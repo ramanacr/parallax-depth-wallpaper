@@ -1,21 +1,39 @@
 <resources>
     <string name="app_name">Parallax Depth</string>
-    <string name="wallpaper_description">Layered 3D wallpaper that moves as you tilt your phone.</string>
-    <string name="intensity">Depth intensity</string>
-    <string name="smoothing">Motion smoothing</string>
-    <string name="page_scroll">Pan with home screen pages</string>
+    <string name="wallpaper_description">3D live wallpaper from your photos, with a clock behind the subject.</string>
+
     <string name="choose_photo">Choose photo</string>
-    <string name="use_sample">Use sample</string>
+    <string name="gallery">Gallery</string>
     <string name="working">Finding the subject…</string>
-    <string name="subject_in_front">Subject in front of clock</string>
     <string name="use_3d">3D depth for my photos</string>
-    <string name="clock_size">Clock size</string>
-    <string name="drag_hint">Tip: drag on the preview to move the clock.</string>
+    <string name="no_sensor">This device has no motion sensor, so the wallpaper will stay still.</string>
+    <string name="intensity">Depth intensity</string>
+
+    <string name="section_clock">Clock</string>
+    <string name="show_clock">Show date and time</string>
+    <string name="subject_in_front">Subject in front of clock</string>
     <string name="clock_style">Clock style</string>
     <string name="clock_position">Clock position</string>
-    <string name="show_clock">Show date and time</string>
+    <string name="clock_size">Clock size</string>
     <string name="clock_font">Clock font</string>
     <string name="clock_color">Clock colours</string>
+    <string name="drag_hint">Tip: drag on the preview to move the clock. Clock settings are saved for each picture.</string>
+
+    <string name="section_lock_battery">Lock screen and battery</string>
+    <string name="clock_where">Where the clock shows</string>
+    <string name="unlock_zoom">Zoom in when unlocking</string>
+    <string name="frame_rate">Frame rate</string>
+    <string name="smoothing">Motion smoothing</string>
+    <string name="page_scroll">Pan with home screen pages</string>
+
     <string name="set_wallpaper">Set as wallpaper</string>
-    <string name="no_sensor">This device has no motion sensor, so the wallpaper will stay still.</string>
+    <string name="privacy_policy">Privacy policy</string>
+
+    <string name="gallery_title">Your scenes</string>
+    <string name="gallery_hint">Tap to use, long-press to delete.</string>
+    <string name="sample_scene">Sample</string>
+    <string name="saved_scene">Saved scene</string>
+    <string name="delete_scene">Delete this scene?</string>
+    <string name="delete_scene_message">The layers made from your photo are removed from the app. Your original photo is not touched.</string>
+    <string name="delete">Delete</string>
 </resources>

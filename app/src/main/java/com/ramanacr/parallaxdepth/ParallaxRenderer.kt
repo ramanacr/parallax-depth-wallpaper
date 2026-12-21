@@ -57,6 +57,67 @@ class ParallaxRenderer(
     /** Home-screen page position from the launcher, 0..1. */
     @Volatile var pageOffset = 0.5f
 
+    // --- Lock screen ---
+    /** Where the clock shows, [WallpaperSettings.CLOCK_HOME_ONLY] etc. */
+    @Volatile var clockWhere = WallpaperSettings.CLOCK_EVERYWHERE
+    /** The settings preview always shows the clock. */
+    @Volatile var alwaysShowClock = false
+    @Volatile var unlockZoomEnabled = true
+    @Volatile private var locked = false
+    @Volatile private var revealStartMs = 0L
+
+    /** Call when the keyguard state may have changed; unlocking starts the zoom-in. */
+    fun setLocked(isLocked: Boolean) {
+        if (locked && !isLocked && unlockZoomEnabled) revealStartMs = SystemClock.uptimeMillis()
+        if (isLocked != locked) {
+            locked = isLocked
+            invalidate()
+        }
+    }
+
+    private fun clockAllowed(): Boolean = alwaysShowClock || when (clockWhere) {
+        WallpaperSettings.CLOCK_HOME_ONLY -> !locked
+        WallpaperSettings.CLOCK_LOCK_ONLY -> locked
+        else -> true
+    }
+
+    // --- Drawing on demand ---
+    @Volatile private var dirty = true
+
+    /** Something changed that needs a new frame. */
+    fun invalidate() { dirty = true }
+
+    /**
+     * True when the next vsync should draw: the picture is still easing towards
+     * the phone's tilt, the clock changed or is flipping, or the unlock zoom runs.
+     * When everything is still, nothing is drawn and the GPU can sleep.
+     */
+    fun wantsFrame(): Boolean {
+        if (dirty || pendingLayers != null) return true
+        if (abs(tilt.tiltX - smoothX) > SETTLE || abs(tilt.tiltY - smoothY) > SETTLE) return true
+        if (abs(pageOffset - smoothPage) > SETTLE) return true
+        if (revealStartMs != 0L) return true
+        val style = clockStyle
+        if (style.visible && clockAllowed()) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs / 60_000L != clockDrawnMinute || clockStyleVersion != clockDrawnVersion) return true
+            if (clockWasAnimating || clock.isAnimating(nowMs)) return true
+        }
+        return false
+    }
+
+    /** Extra zoom of the whole scene during the unlock zoom-in (1 = none). */
+    private var globalZoom = 1f
+
+    private fun updateReveal() {
+        val start = revealStartMs
+        if (start == 0L) { globalZoom = 1f; return }
+        val t = ((SystemClock.uptimeMillis() - start) / REVEAL_MS.toFloat()).coerceIn(0f, 1f)
+        val ease = 1f - (1f - t) * (1f - t) * (1f - t) // ease-out cubic
+        globalZoom = 1f + REVEAL_ZOOM * (1f - ease)
+        if (t >= 1f) revealStartMs = 0L
+    }
+
     /** New layers to load on the GL thread, or null when nothing changed. */
     @Volatile private var pendingLayers: List<Layer>? = layers
     @Volatile private var currentLayers: List<Layer> = emptyList()
@@ -103,9 +164,10 @@ class ParallaxRenderer(
     private var surfaceHeight = 0
     private var screenAspect = 1f
 
-    private var smoothX = 0f
-    private var smoothY = 0f
-    private var smoothPage = 0.5f
+    // Read from the main thread by wantsFrame(), so volatile.
+    @Volatile private var smoothX = 0f
+    @Volatile private var smoothY = 0f
+    @Volatile private var smoothPage = 0.5f
     private var lastFrameMs = 0L
 
     private val quad: FloatBuffer = floatBufferOf(
@@ -153,8 +215,10 @@ class ParallaxRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        dirty = false
         swapLayersIfNeeded()
         updateMotion()
+        updateReveal()
         updateClockIfNeeded()
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -173,7 +237,7 @@ class ParallaxRenderer(
         val style = clockStyle
         // On top of everything, or tucked behind the layers nearer than CLOCK_DEPTH.
         val clockSlot = if (style.onTop) Float.MAX_VALUE else CLOCK_DEPTH
-        var clockDone = !(style.visible && clockDrawnMinute >= 0)
+        var clockDone = !(style.visible && clockAllowed() && clockDrawnMinute >= 0)
 
         for (l in imageLayers) {
             if (!clockDone && l.depth > clockSlot) {
@@ -199,8 +263,8 @@ class ParallaxRenderer(
         }
         // Enough zoom for the farthest-moving pixel (depth 0 or 1 vs the focus).
         val reach = max(FOCUS_DEPTH, 1f - FOCUS_DEPTH) * (MAX_SHIFT + PAGE_SHIFT / 2f)
-        sx *= 1f + reach
-        sy *= 1f + reach
+        sx *= (1f + reach) * globalZoom
+        sy *= (1f + reach) * globalZoom
 
         // Screen-space movement per unit of parallax, as in drawQuad.
         val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
@@ -226,7 +290,7 @@ class ParallaxRenderer(
     /** The clock strip: full width, [clockTop]..+[clockHeight], moving with the clock's depth. */
     private fun drawClock() {
         val parallax = CLOCK_DEPTH - FOCUS_DEPTH
-        val zoom = 1f + abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)
+        val zoom = (1f + abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)) * globalZoom
         val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
         val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
         val oy = smoothY * parallax * MAX_SHIFT * intensity
@@ -251,7 +315,7 @@ class ParallaxRenderer(
         } else {
             sx = 1f; sy = screenAspect / aspect
         }
-        val zoom = 1f + reach
+        val zoom = (1f + reach) * globalZoom
         sx *= zoom
         sy *= zoom
 
@@ -297,7 +361,7 @@ class ParallaxRenderer(
     /** Redraws the clock when the minute or style changes, and every frame while cards flip. */
     private fun updateClockIfNeeded() {
         val style = clockStyle
-        if (!style.visible || surfaceWidth == 0 || clockTexture == 0) return
+        if (!style.visible || !clockAllowed() || surfaceWidth == 0 || clockTexture == 0) return
         val nowMs = System.currentTimeMillis()
         val minute = nowMs / 60_000L
         val version = clockStyleVersion
@@ -426,6 +490,13 @@ class ParallaxRenderer(
         private const val CLOCK_MAX_WIDTH = 1080
 
         private const val STRIDE = 4 * 4
+
+        /** Below this, eased motion counts as settled and drawing stops. */
+        private const val SETTLE = 0.0015f
+
+        /** Unlock zoom-in: starts 6% larger and eases to normal. */
+        private const val REVEAL_MS = 450L
+        private const val REVEAL_ZOOM = 0.06f
         private const val A_POS = 0
         private const val A_UV = 1
 

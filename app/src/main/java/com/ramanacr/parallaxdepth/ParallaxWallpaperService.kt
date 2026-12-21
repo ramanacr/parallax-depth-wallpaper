@@ -1,15 +1,22 @@
 package com.ramanacr.parallaxdepth
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 
 /**
  * The live wallpaper. Each Engine (home screen, lock screen, picker preview)
- * gets its own GL surface, renderer and tilt sensor. Rendering and the sensor
- * run only while the wallpaper is visible, to save battery.
+ * gets its own GL surface, renderer and tilt sensor. Nothing runs while the
+ * wallpaper is hidden, and while visible a frame is drawn only when something
+ * moved or changed (see [FrameDriver]).
  */
 class ParallaxWallpaperService : WallpaperService() {
 
@@ -21,38 +28,84 @@ class ParallaxWallpaperService : WallpaperService() {
         private lateinit var tilt: TiltSensor
         private lateinit var renderer: ParallaxRenderer
         private lateinit var settings: WallpaperSettings
+        private lateinit var driver: FrameDriver
+        private lateinit var keyguard: KeyguardManager
+        private lateinit var power: PowerManager
+        private var visible = false
 
         // Kept as a field: SharedPreferences holds listeners only weakly.
-        private val prefsListener =
-            SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> settings.applyTo(renderer) }
+        private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            settings.applyTo(renderer)
+            driver.maxFps = settings.maxFps(power.isPowerSaveMode)
+        }
+
+        /** Screen on/off, unlock and battery saver changes. */
+        private val systemReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) updatePowerMode()
+                updateLockState()
+            }
+        }
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             val ctx = this@ParallaxWallpaperService
             settings = WallpaperSettings(ctx)
+            keyguard = ctx.getSystemService(KeyguardManager::class.java)
+            power = ctx.getSystemService(PowerManager::class.java)
             tilt = TiltSensor(ctx)
             renderer = ParallaxRenderer(ctx, tilt, settings.layers())
             settings.applyTo(renderer)
-            settings.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
 
             glView = WallpaperGLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
                 preserveEGLContextOnPause = true
                 setRenderer(renderer)
-                renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             }
+            driver = FrameDriver(renderer::wantsFrame) { glView.requestRender() }
+            settings.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else ctx.registerReceiver(systemReceiver, filter)
+
             // Live wallpapers get page offsets from the launcher.
             setOffsetNotificationsEnabled(true)
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
+            this.visible = visible
             if (visible) {
-                tilt.start()
+                updateLockState()
+                updatePowerMode()
                 glView.onResume()
+                driver.start()
             } else {
+                driver.stop()
                 glView.onPause()
                 tilt.stop()
+            }
+        }
+
+        private fun updateLockState() {
+            // The picker's preview behaves like the home screen.
+            renderer.setLocked(!isPreview && keyguard.isKeyguardLocked)
+        }
+
+        /** Battery saver: fewer frames and a slower sensor. */
+        private fun updatePowerMode() {
+            val saver = power.isPowerSaveMode
+            driver.maxFps = settings.maxFps(saver)
+            if (visible) {
+                tilt.stop()
+                tilt.start(lowPower = saver)
             }
         }
 
@@ -66,6 +119,8 @@ class ParallaxWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             settings.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
+            runCatching { unregisterReceiver(systemReceiver) }
+            driver.stop()
             tilt.stop()
             glView.release()
             super.onDestroy()

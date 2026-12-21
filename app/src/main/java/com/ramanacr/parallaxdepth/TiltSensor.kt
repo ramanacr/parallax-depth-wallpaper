@@ -41,10 +41,12 @@ class TiltSensor(context: Context) : SensorEventListener {
     private var hasBase = false
     private var running = false
 
-    fun start() {
+    /** @param lowPower read the sensor less often (battery saver). */
+    fun start(lowPower: Boolean = false) {
         if (running || sensor == null) return
         hasBase = false
-        sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+        val rate = if (lowPower) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME
+        sensorManager.registerListener(this, sensor, rate)
         running = true
     }
 

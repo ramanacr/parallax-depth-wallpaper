@@ -30,12 +30,11 @@ import kotlin.math.roundToInt
  */
 class SceneBuilder(context: Context) {
 
+    /** A built scene, saved in [SceneStore] under [id]. */
     data class Scene(
-        val backPath: String,
-        /** Cut-out subject, or null when the photo has no clear subject. */
-        val frontPath: String?,
-        /** Grey depth map of the background (white = near), or null. */
-        val depthPath: String?,
+        val id: String,
+        /** A clear subject was found and cut out (it can cover the clock). */
+        val hasSubject: Boolean,
         val clockBaseline: Float,
         val brightBehindClock: Boolean,
         /** Something to tell the user, e.g. why no subject was used. */
@@ -43,6 +42,7 @@ class SceneBuilder(context: Context) {
     )
 
     private val appContext = context.applicationContext
+    private val store = SceneStore(appContext)
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -92,29 +92,39 @@ class SceneBuilder(context: Context) {
             val back = if (hasSubject) fillBehind(photo, foreground!!) else photo
             val bright = brightness(back, baseline) > 150
 
-            val dir = File(appContext.filesDir, "scene").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val stamp = System.currentTimeMillis()
-            val backFile = File(dir, "back_$stamp.jpg")
-            backFile.outputStream().use { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-            val frontFile = if (hasSubject) {
-                File(dir, "front_$stamp.png").also { f ->
-                    f.outputStream().use { foreground!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
-            } else null
-            val depthFile = depth?.let { estimator ->
+            val dir = store.newSceneDir()
+            if (hasSubject) {
+                File(dir, SceneStore.FRONT).outputStream().use { foreground!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            depth?.let { estimator ->
                 runCatching {
                     val map = estimator.estimate(back)
-                    File(dir, "depth_$stamp.png").also { f ->
-                        f.outputStream().use { map.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    }
-                }.onFailure { Log.w(TAG, "Depth estimate failed", it) }.getOrNull()
+                    File(dir, SceneStore.DEPTH).outputStream().use { map.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }.onFailure { Log.w(TAG, "Depth estimate failed", it) }
             }
+            File(dir, SceneStore.THUMB).outputStream().use {
+                thumbnail(back, if (hasSubject) foreground else null).compress(Bitmap.CompressFormat.JPEG, 85, it)
+            }
+            // Written last: a folder counts as a scene once back.jpg exists.
+            File(dir, SceneStore.BACK).outputStream().use { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
 
             val note = failNote ?: if (!hasSubject) "No clear subject in this picture, so the clock is drawn on top." else null
-            Scene(backFile.absolutePath, frontFile?.absolutePath, depthFile?.absolutePath, baseline, bright, note)
+            Scene(dir.name, hasSubject, baseline, bright, note)
         }
         main.post { done(result) }
+    }
+
+    /** Small picture for the gallery: background with the subject on top. */
+    private fun thumbnail(back: Bitmap, front: Bitmap?): Bitmap {
+        val w = THUMB_WIDTH
+        val h = (w * back.height.toFloat() / back.width).roundToInt()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val dst = Rect(0, 0, w, h)
+        canvas.drawBitmap(back, null, dst, paint)
+        front?.let { canvas.drawBitmap(it, null, dst, paint) }
+        return out
     }
 
     private class SubjectStats(val coverage: Float, val topFraction: Float)
@@ -246,6 +256,7 @@ class SceneBuilder(context: Context) {
     private companion object {
         const val TAG = "SceneBuilder"
         const val MAX_SIDE = 2048
+        const val THUMB_WIDTH = 270
         const val MIN_COVERAGE = 0.01f
         const val MAX_COVERAGE = 0.85f
         const val OPAQUE = 0xFF000000.toInt()

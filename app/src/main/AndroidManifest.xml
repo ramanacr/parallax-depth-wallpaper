@@ -31,6 +31,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".GalleryActivity"
+            android:exported="false"
+            android:label="@string/gallery_title" />
+
         <service
             android:name=".ParallaxWallpaperService"
             android:exported="true"
