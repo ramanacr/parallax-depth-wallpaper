@@ -23,8 +23,15 @@ import kotlin.math.max
  * One image layer of the scene.
  * @param path an asset path, or an absolute file path when [isFile] is true.
  * @param depth 0 = far background, 1 = nearest foreground.
+ * @param depthMapPath optional grey depth map (white = near): the layer is then
+ *   drawn with per-pixel parallax instead of moving as one flat sheet.
  */
-data class Layer(val path: String, val depth: Float, val isFile: Boolean = false)
+data class Layer(
+    val path: String,
+    val depth: Float,
+    val isFile: Boolean = false,
+    val depthMapPath: String? = null,
+)
 
 /**
  * Draws a stack of image layers plus a clock layer, shifting each one by an
@@ -69,7 +76,7 @@ class ParallaxRenderer(
         clockStyleVersion++
     }
 
-    private class LayerGl(val depth: Float, val texture: Int, val aspect: Float)
+    private class LayerGl(val depth: Float, val texture: Int, val aspect: Float, val depthTexture: Int = 0)
 
     private var imageLayers = emptyList<LayerGl>() // sorted far to near
     private var clockTexture = 0
@@ -80,11 +87,18 @@ class ParallaxRenderer(
     private var clockWasAnimating = false
 
     private var program = 0
-    private var aPos = 0
-    private var aUv = 0
     private var uScale = 0
     private var uOffset = 0
     private var uTex = 0
+
+    // Per-pixel depth program.
+    private var depthProgram = 0
+    private var dScale = 0
+    private var dOffset = 0
+    private var dTex = 0
+    private var dDepth = 0
+    private var dShift = 0
+    private var dFocus = 0
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private var screenAspect = 1f
@@ -105,11 +119,17 @@ class ParallaxRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new GL context: everything from an older one is gone, so rebuild.
         program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
-        aPos = GLES20.glGetAttribLocation(program, "aPos")
-        aUv = GLES20.glGetAttribLocation(program, "aUv")
         uScale = GLES20.glGetUniformLocation(program, "uScale")
         uOffset = GLES20.glGetUniformLocation(program, "uOffset")
         uTex = GLES20.glGetUniformLocation(program, "uTex")
+
+        depthProgram = buildProgram(VERTEX_SHADER, DEPTH_FRAGMENT_SHADER)
+        dScale = GLES20.glGetUniformLocation(depthProgram, "uScale")
+        dOffset = GLES20.glGetUniformLocation(depthProgram, "uOffset")
+        dTex = GLES20.glGetUniformLocation(depthProgram, "uTex")
+        dDepth = GLES20.glGetUniformLocation(depthProgram, "uDepth")
+        dShift = GLES20.glGetUniformLocation(depthProgram, "uShift")
+        dFocus = GLES20.glGetUniformLocation(depthProgram, "uFocus")
 
         pendingLayers?.let { currentLayers = it }
         pendingLayers = null
@@ -140,12 +160,13 @@ class ParallaxRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(program)
 
+        // Both programs bind aPos/aUv to the same locations, so set the quad up once.
         quad.position(0)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, STRIDE, quad)
-        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(A_POS, 2, GLES20.GL_FLOAT, false, STRIDE, quad)
+        GLES20.glEnableVertexAttribArray(A_POS)
         quad.position(2)
-        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, STRIDE, quad)
-        GLES20.glEnableVertexAttribArray(aUv)
+        GLES20.glVertexAttribPointer(A_UV, 2, GLES20.GL_FLOAT, false, STRIDE, quad)
+        GLES20.glEnableVertexAttribArray(A_UV)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTex, 0)
 
@@ -159,9 +180,47 @@ class ParallaxRenderer(
                 drawClock()
                 clockDone = true
             }
-            drawQuad(l.texture, l.aspect, l.depth)
+            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.depth)
         }
         if (!clockDone) drawClock()
+    }
+
+    /**
+     * A layer with a depth map: the quad stays put and the fragment shader
+     * shifts each pixel by its own depth relative to the focus plane.
+     */
+    private fun drawDepthQuad(l: LayerGl) {
+        var sx: Float
+        var sy: Float
+        if (l.aspect > screenAspect) {
+            sx = l.aspect / screenAspect; sy = 1f
+        } else {
+            sx = 1f; sy = screenAspect / l.aspect
+        }
+        // Enough zoom for the farthest-moving pixel (depth 0 or 1 vs the focus).
+        val reach = max(FOCUS_DEPTH, 1f - FOCUS_DEPTH) * (MAX_SHIFT + PAGE_SHIFT / 2f)
+        sx *= 1f + reach
+        sy *= 1f + reach
+
+        // Screen-space movement per unit of parallax, as in drawQuad.
+        val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
+        val cx = -smoothX * MAX_SHIFT * intensity - page * PAGE_SHIFT
+        val cy = smoothY * MAX_SHIFT * intensity
+
+        GLES20.glUseProgram(depthProgram)
+        GLES20.glUniform2f(dScale, sx, sy)
+        GLES20.glUniform2f(dOffset, 0f, 0f)
+        // Clip units -> texture units (texture v runs downwards).
+        GLES20.glUniform2f(dShift, -cx / (2f * sx), cy / (2f * sy))
+        GLES20.glUniform1f(dFocus, FOCUS_DEPTH)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, l.depthTexture)
+        GLES20.glUniform1i(dDepth, 1)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, l.texture)
+        GLES20.glUniform1i(dTex, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glUseProgram(program)
     }
 
     /** The clock strip: full width, [clockTop]..+[clockHeight], moving with the clock's depth. */
@@ -212,7 +271,8 @@ class ParallaxRenderer(
         val old = imageLayers
         imageLayers = loadLayers(next)
         currentLayers = next
-        if (old.isNotEmpty()) GLES20.glDeleteTextures(old.size, old.map { it.texture }.toIntArray(), 0)
+        val ids = old.flatMap { listOf(it.texture, it.depthTexture) }.filter { it != 0 }
+        if (ids.isNotEmpty()) GLES20.glDeleteTextures(ids.size, ids.toIntArray(), 0)
     }
 
     private fun loadLayers(layers: List<Layer>): List<LayerGl> {
@@ -276,17 +336,26 @@ class ParallaxRenderer(
     }
 
     private fun loadTexture(layer: Layer, maxSide: Int): LayerGl? {
-        val bitmap = decode(layer, maxSide) ?: return null
+        val bitmap = decode(layer.path, layer.isFile, maxSide) ?: return null
         val texture = newTexture()
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         val aspect = bitmap.width.toFloat() / bitmap.height
         bitmap.recycle()
-        return LayerGl(layer.depth, texture, aspect)
+
+        var depthTexture = 0
+        layer.depthMapPath?.let { path ->
+            decode(path, layer.isFile, maxSide)?.let { map ->
+                depthTexture = newTexture()
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, map, 0)
+                map.recycle()
+            }
+        }
+        return LayerGl(layer.depth, texture, aspect, depthTexture)
     }
 
-    private fun decode(layer: Layer, maxSide: Int): Bitmap? = try {
+    private fun decode(path: String, isFile: Boolean, maxSide: Int): Bitmap? = try {
         fun open(): InputStream =
-            if (layer.isFile) File(layer.path).inputStream() else context.assets.open(layer.path)
+            if (isFile) File(path).inputStream() else context.assets.open(path)
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open().use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -298,7 +367,7 @@ class ParallaxRenderer(
         }
         open().use { BitmapFactory.decodeStream(it, null, opts) }
     } catch (e: Exception) {
-        Log.e(TAG, "Could not load layer ${layer.path}", e)
+        Log.e(TAG, "Could not load layer $path", e)
         null
     }
 
@@ -308,6 +377,8 @@ class ParallaxRenderer(
         val prog = GLES20.glCreateProgram()
         GLES20.glAttachShader(prog, vs)
         GLES20.glAttachShader(prog, fs)
+        GLES20.glBindAttribLocation(prog, A_POS, "aPos")
+        GLES20.glBindAttribLocation(prog, A_UV, "aUv")
         GLES20.glLinkProgram(prog)
         val status = IntArray(1)
         GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, status, 0)
@@ -355,6 +426,8 @@ class ParallaxRenderer(
         private const val CLOCK_MAX_WIDTH = 1080
 
         private const val STRIDE = 4 * 4
+        private const val A_POS = 0
+        private const val A_UV = 1
 
         private const val VERTEX_SHADER = """
             attribute vec2 aPos;
@@ -374,6 +447,28 @@ class ParallaxRenderer(
             uniform sampler2D uTex;
             void main() {
                 gl_FragColor = texture2D(uTex, vUv);
+            }
+        """
+
+        /**
+         * Per-pixel parallax: each pixel samples the picture shifted by its own
+         * depth. A few fixed-point steps find the right source pixel, which keeps
+         * edges between near and far parts from smearing.
+         */
+        private const val DEPTH_FRAGMENT_SHADER = """
+            precision mediump float;
+            varying vec2 vUv;
+            uniform sampler2D uTex;
+            uniform sampler2D uDepth;
+            uniform vec2 uShift;
+            uniform float uFocus;
+            void main() {
+                vec2 uv = vUv;
+                for (int i = 0; i < 4; i++) {
+                    float d = texture2D(uDepth, uv).r;
+                    uv = vUv + uShift * (d - uFocus);
+                }
+                gl_FragColor = texture2D(uTex, clamp(uv, 0.0, 1.0));
             }
         """
 

@@ -72,11 +72,24 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getString(KEY_CUSTOM_FRONT, "") ?: ""
         private set(value) = prefs.edit().putString(KEY_CUSTOM_FRONT, value).apply()
 
+    val customDepth: String get() = prefs.getString(KEY_CUSTOM_DEPTH, "") ?: ""
+
+    /** Build a per-pixel depth map for chosen photos (needs the downloaded model). */
+    var use3dDepth: Boolean
+        get() = prefs.getBoolean(KEY_USE_3D, true)
+        set(value) = prefs.edit().putBoolean(KEY_USE_3D, value).apply()
+
+    /** 0..100: clock size, 50 = normal. */
+    var clockSize: Int
+        get() = prefs.getInt(KEY_CLOCK_SIZE, 50)
+        set(value) = prefs.edit().putInt(KEY_CLOCK_SIZE, value.coerceIn(0, 100)).apply()
+
     /** Makes a built [SceneBuilder.Scene] the current wallpaper picture. */
     fun useScene(scene: SceneBuilder.Scene) {
         prefs.edit()
             .putString(KEY_CUSTOM_BACK, scene.backPath)
             .putString(KEY_CUSTOM_FRONT, scene.frontPath ?: "")
+            .putString(KEY_CUSTOM_DEPTH, scene.depthPath ?: "")
             .putInt(KEY_CLOCK_POSITION, baselineToPosition(scene.clockBaseline))
             .putBoolean(KEY_BRIGHT, scene.brightBehindClock)
             .putBoolean(KEY_SUBJECT_IN_FRONT, scene.frontPath != null)
@@ -87,6 +100,7 @@ class WallpaperSettings(context: Context) {
         prefs.edit()
             .putString(KEY_CUSTOM_BACK, "")
             .putString(KEY_CUSTOM_FRONT, "")
+            .putString(KEY_CUSTOM_DEPTH, "")
             .putInt(KEY_CLOCK_POSITION, baselineToPosition(0.40f))
             .putBoolean(KEY_BRIGHT, false)
             .putBoolean(KEY_SUBJECT_IN_FRONT, true)
@@ -98,7 +112,8 @@ class WallpaperSettings(context: Context) {
         if (back.isEmpty() || !File(back).exists()) return ParallaxRenderer.SAMPLE_LAYERS
         val front = customFront
         return buildList {
-            add(Layer(back, 0.0f, isFile = true))
+            val depthMap = customDepth.takeIf { it.isNotEmpty() && File(it).exists() }
+            add(Layer(back, 0.0f, isFile = true, depthMapPath = depthMap))
             if (front.isNotEmpty() && File(front).exists()) add(Layer(front, 1.0f, isFile = true))
         }
     }
@@ -111,6 +126,7 @@ class WallpaperSettings(context: Context) {
         baseline = positionToBaseline(clockPosition),
         brightBackground = brightBackground,
         splitFlap = clockType == 1,
+        size = 0.6f + 0.8f * clockSize / 100f,
     )
 
     /** Pushes the current values into a renderer. */
@@ -136,6 +152,9 @@ class WallpaperSettings(context: Context) {
         const val KEY_BRIGHT = "bright_background"
         const val KEY_CUSTOM_BACK = "custom_back"
         const val KEY_CUSTOM_FRONT = "custom_front"
+        const val KEY_CUSTOM_DEPTH = "custom_depth"
+        const val KEY_USE_3D = "use_3d_depth"
+        const val KEY_CLOCK_SIZE = "clock_size"
 
         private const val SPAN = ClockOverlay.MAX_BASELINE - ClockOverlay.MIN_BASELINE
 

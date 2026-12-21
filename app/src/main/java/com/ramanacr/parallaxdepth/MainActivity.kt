@@ -1,6 +1,8 @@
 package com.ramanacr.parallaxdepth
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.WallpaperManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -9,6 +11,7 @@ import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -18,6 +21,7 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.concurrent.Executors
 
 /** Settings screen with a live preview, photo picker and a button to apply the wallpaper. */
 class MainActivity : Activity() {
@@ -27,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var renderer: ParallaxRenderer
     private lateinit var settings: WallpaperSettings
     private lateinit var sceneBuilder: SceneBuilder
+    private lateinit var depthEstimator: DepthEstimator
+    private val downloader = Executors.newSingleThreadExecutor()
 
     private lateinit var chooseButton: Button
     private lateinit var subjectSwitch: Switch
@@ -38,6 +44,7 @@ class MainActivity : Activity() {
 
         settings = WallpaperSettings(this)
         sceneBuilder = SceneBuilder(this)
+        depthEstimator = DepthEstimator(this)
         tilt = TiltSensor(this)
         renderer = ParallaxRenderer(this, tilt, settings.layers())
         settings.applyTo(renderer)
@@ -64,6 +71,9 @@ class MainActivity : Activity() {
         bindSeekBar(R.id.intensity, settings.intensity) { settings.intensity = it }
         bindSeekBar(R.id.smoothing, settings.smoothing) { settings.smoothing = it }
         positionBar = bindSeekBar(R.id.clockPosition, settings.clockPosition) { settings.clockPosition = it }
+        bindSeekBar(R.id.clockSize, settings.clockSize) { settings.clockSize = it }
+        bindSwitch(R.id.use3d, settings.use3dDepth) { settings.use3dDepth = it }
+        enableClockDrag()
 
         bindSwitch(R.id.pageScroll, settings.pageScroll) { settings.pageScroll = it }
         subjectSwitch = bindSwitch(R.id.subjectInFront, settings.subjectInFront) { settings.subjectInFront = it }
@@ -126,11 +136,45 @@ class MainActivity : Activity() {
         val uri = data?.data
         if (requestCode != REQUEST_PHOTO || resultCode != RESULT_OK || uri == null) return
 
+        when {
+            !settings.use3dDepth || depthEstimator.isModelReady -> buildScene(uri)
+            else -> AlertDialog.Builder(this)
+                .setTitle("Download 3D depth model?")
+                .setMessage(
+                    "For full 3D, the app needs a depth model (MiDaS, 66 MB, downloaded once from GitHub). " +
+                        "Without it, your photo still gets the subject-in-front effect."
+                )
+                .setPositiveButton("Download") { _, _ -> downloadModelThenBuild(uri) }
+                .setNegativeButton("Not now") { _, _ -> buildScene(uri) }
+                .show()
+        }
+    }
+
+    private fun downloadModelThenBuild(uri: android.net.Uri) {
+        chooseButton.isEnabled = false
+        downloader.execute {
+            val result = runCatching {
+                depthEstimator.download { pct ->
+                    runOnUiThread { chooseButton.text = "Downloading model… $pct%" }
+                }
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                result.onFailure {
+                    Toast.makeText(this, "Model download failed; using the photo without 3D depth.", Toast.LENGTH_LONG).show()
+                }
+                buildScene(uri)
+            }
+        }
+    }
+
+    private fun buildScene(uri: android.net.Uri) {
         setBusy(true)
         val metrics = resources.displayMetrics
         val aspect = minOf(metrics.widthPixels, metrics.heightPixels).toFloat() /
             maxOf(metrics.widthPixels, metrics.heightPixels)
-        sceneBuilder.build(uri, aspect) { result ->
+        val depth = depthEstimator.takeIf { settings.use3dDepth && it.isModelReady }
+        sceneBuilder.build(uri, aspect, depth) { result ->
             if (isDestroyed) return@build
             setBusy(false)
             result.onSuccess { scene ->
@@ -147,6 +191,23 @@ class MainActivity : Activity() {
     private fun setBusy(busy: Boolean) {
         chooseButton.isEnabled = !busy
         chooseButton.setText(if (busy) R.string.working else R.string.choose_photo)
+    }
+
+    /** Dragging up and down on the preview moves the clock. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun enableClockDrag() {
+        preview.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    val baseline = event.y / view.height.coerceAtLeast(1)
+                    settings.clockPosition = WallpaperSettings.baselineToPosition(baseline)
+                    positionBar.progress = settings.clockPosition
+                    settings.applyTo(renderer)
+                    true
+                }
+                else -> true
+            }
+        }
     }
 
     /** Controls that a new picture changes automatically. */

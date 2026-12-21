@@ -40,4 +40,6 @@ android {
 dependencies {
     // On-device subject cut-out for the user's own photos (model delivered by Google Play services).
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    // On-device depth maps (MiDaS v2.1 small; the model is downloaded on first use).
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }

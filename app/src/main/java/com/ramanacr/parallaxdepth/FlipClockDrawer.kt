@@ -61,7 +61,7 @@ class FlipClockDrawer {
         startMs.any { it != 0L && nowMs < it + FLIP_MS }
 
     /** Height of the whole clock (date line + board) for a given width, in px. */
-    fun measureHeight(width: Int): Float {
+    fun measureHeight(width: Float): Float {
         val card = cardSize(width)
         return card.second + width * (BOARD_PAD * 2 + LABEL_SIZE * 1.9f)
     }
@@ -70,13 +70,14 @@ class FlipClockDrawer {
      * Draws the clock with the bottom of the board at [bottom].
      * [weekday] and [amPm] are drawn in airport yellow; [amPm] may be empty.
      */
-    fun draw(canvas: Canvas, width: Int, bottom: Float, weekday: String, amPm: String, nowMs: Long) {
+    fun draw(canvas: Canvas, canvasWidth: Int, scale: Float, bottom: Float, weekday: String, amPm: String, nowMs: Long) {
+        val width = canvasWidth * scale // layout unit: the clock's own width
         val (cardW, cardH) = cardSize(width)
         val gap = width * CARD_GAP
         val pairGap = width * PAIR_GAP
         val pad = width * BOARD_PAD
         val rowWidth = cardW * 4 + gap * 2 + pairGap
-        val left = (width - rowWidth) / 2f
+        val left = (canvasWidth - rowWidth) / 2f
         val cardTop = bottom - pad - cardH
 
         // Board.
@@ -179,7 +180,7 @@ class FlipClockDrawer {
         return if (nowMs - s > FLIP_MS / 2) shown[i] else from[i]
     }
 
-    private fun cardSize(width: Int): Pair<Float, Float> {
+    private fun cardSize(width: Float): Pair<Float, Float> {
         val w = width * CARD_WIDTH
         return w to w * CARD_ASPECT
     }

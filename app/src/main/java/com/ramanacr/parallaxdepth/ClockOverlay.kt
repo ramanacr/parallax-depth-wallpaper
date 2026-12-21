@@ -24,6 +24,8 @@ data class ClockStyle(
     val brightBackground: Boolean = false,
     /** Airport split-flap board instead of plain digits. */
     val splitFlap: Boolean = false,
+    /** 1 = normal size; 0.6..1.4. */
+    val size: Float = 1f,
 )
 
 /** A horizontal strip of the screen holding the clock; [top] and [height] are fractions of the screen height. */
@@ -64,12 +66,13 @@ class ClockOverlay(private val context: Context) {
         flip.update(digits, nowMs)
 
         val bottom = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
-        val top = (bottom - flip.measureHeight(width) - height * 0.01f).coerceAtLeast(0f)
+        val scale = style.size.coerceIn(0.5f, 1.5f)
+        val top = (bottom - flip.measureHeight(width * scale) - height * 0.01f).coerceAtLeast(0f)
         val bandBottom = (bottom + height * 0.005f).coerceAtMost(height.toFloat())
         val band = Bitmap.createBitmap(width, (bandBottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(band)
         canvas.translate(0f, -top)
-        flip.draw(canvas, width, bottom, weekday, amPm, nowMs)
+        flip.draw(canvas, width, scale, bottom, weekday, amPm, nowMs)
         return ClockBand(band, top / height, band.height.toFloat() / height)
     }
 
@@ -94,14 +97,15 @@ class ClockOverlay(private val context: Context) {
         }
         val sample = hours + minutes
         val widthAt100 = timePaint.measureText(sample)
-        timePaint.textSize = (100f * width * 0.70f / widthAt100).coerceAtMost(height * 0.30f)
+        val scale = style.size.coerceIn(0.5f, 1.5f)
+        timePaint.textSize = (100f * width * 0.70f * scale / widthAt100).coerceAtMost(height * 0.30f * scale)
 
         val hoursWidth = timePaint.measureText(hours)
         val totalWidth = timePaint.measureText(sample)
         val left = (width - totalWidth) / 2f
         val timeBaseline = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
         val ascent = -timePaint.fontMetrics.ascent
-        val dateSize = width * 0.065f
+        val dateSize = width * 0.065f * scale
         val dateBaseline = timeBaseline - ascent * 0.92f - dateSize * 0.4f
 
         // Only the strip from the top of the date to the bottom of the digits.

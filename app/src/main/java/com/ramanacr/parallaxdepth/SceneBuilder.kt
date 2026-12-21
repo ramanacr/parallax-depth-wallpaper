@@ -34,6 +34,8 @@ class SceneBuilder(context: Context) {
         val backPath: String,
         /** Cut-out subject, or null when the photo has no clear subject. */
         val frontPath: String?,
+        /** Grey depth map of the background (white = near), or null. */
+        val depthPath: String?,
         val clockBaseline: Float,
         val brightBehindClock: Boolean,
         /** Something to tell the user, e.g. why no subject was used. */
@@ -44,7 +46,8 @@ class SceneBuilder(context: Context) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    fun build(uri: Uri, screenAspect: Float, done: (Result<Scene>) -> Unit) {
+    /** @param depth when given (model ready), the background also gets a per-pixel depth map. */
+    fun build(uri: Uri, screenAspect: Float, depth: DepthEstimator?, done: (Result<Scene>) -> Unit) {
         worker.execute {
             val photo = try {
                 cropToAspect(decode(uri), screenAspect)
@@ -59,18 +62,24 @@ class SceneBuilder(context: Context) {
             )
             segmenter.process(InputImage.fromBitmap(photo, 0))
                 .addOnSuccessListener(worker) { result ->
-                    finish(photo, result.foregroundBitmap, null, done)
+                    finish(photo, result.foregroundBitmap, depth, null, done)
                 }
                 .addOnFailureListener(worker) { e ->
                     // Usually the model is still downloading on first use.
                     Log.w(TAG, "Subject segmentation failed", e)
-                    finish(photo, null, "Couldn't find the subject yet (the model may still be downloading). Showing the clock on top; try again in a minute.", done)
+                    finish(photo, null, depth, "Couldn't find the subject yet (the model may still be downloading). Showing the clock on top; try again in a minute.", done)
                 }
                 .addOnCompleteListener(worker) { segmenter.close() }
         }
     }
 
-    private fun finish(photo: Bitmap, foreground: Bitmap?, failNote: String?, done: (Result<Scene>) -> Unit) {
+    private fun finish(
+        photo: Bitmap,
+        foreground: Bitmap?,
+        depth: DepthEstimator?,
+        failNote: String?,
+        done: (Result<Scene>) -> Unit,
+    ) {
         val result = runCatching {
             val stats = foreground?.let { subjectStats(it) }
             val hasSubject = stats != null && stats.coverage in MIN_COVERAGE..MAX_COVERAGE
@@ -93,9 +102,17 @@ class SceneBuilder(context: Context) {
                     f.outputStream().use { foreground!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             } else null
+            val depthFile = depth?.let { estimator ->
+                runCatching {
+                    val map = estimator.estimate(back)
+                    File(dir, "depth_$stamp.png").also { f ->
+                        f.outputStream().use { map.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }.onFailure { Log.w(TAG, "Depth estimate failed", it) }.getOrNull()
+            }
 
             val note = failNote ?: if (!hasSubject) "No clear subject in this picture, so the clock is drawn on top." else null
-            Scene(backFile.absolutePath, frontFile?.absolutePath, baseline, bright, note)
+            Scene(backFile.absolutePath, frontFile?.absolutePath, depthFile?.absolutePath, baseline, bright, note)
         }
         main.post { done(result) }
     }
