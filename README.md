@@ -11,6 +11,9 @@ An Android live wallpaper that gives pictures a 3D depth effect. The image is sp
 - `SceneBuilder`: **Choose photo** turns any picture into layers on the phone. It runs ML Kit subject segmentation and fills the space behind the subject so nothing appears twice when the layers move. It also places the clock so the subject overlaps the digits, and picks light or dark text for Auto colours. Abstract pictures with no clear subject get the clock on top instead.
 - `DepthEstimator`: **3D depth for my photos** builds a per-pixel depth map on the phone with MiDaS v2.1 small (TensorFlow Lite). A shader then shifts each pixel by its own depth, so the whole picture has 3D, not just separate flat layers. The 66 MB model is downloaded once from the [MiDaS GitHub release](https://github.com/isl-org/MiDaS/releases/tag/v2_1) (MIT licence), only after you agree.
 - `FlipClockDrawer`: an airport **split-flap** clock style. On each change, the top half of the card folds down and the new bottom half falls into place, in about 300 ms per card.
+- `SceneStore` and `GalleryActivity`: every photo you turn into a wallpaper is saved as a scene. Each scene remembers its own clock position, size, style, colours and depth intensity.
+- **Lock screen:** show the clock on the home screen, the lock screen or both (Android draws its own lock-screen clock), with a gentle zoom-in when you unlock.
+- `FrameDriver`: **battery.** A frame is drawn only when something moved or changed, so a still phone draws nothing. Frame rate is capped at 60 fps, or 30 fps on battery saver, and the sensor slows down on battery saver too.
 - `MainActivity`: a live preview with sliders for depth intensity and motion smoothing, a switch for home-screen page panning, and **Set as wallpaper**.
 - A sample three-layer scene (`app/src/main/assets/layers/sample/`).
 
@@ -44,8 +47,15 @@ You can also hand-make a layered scene. Put PNGs with transparency in `app/src/m
 1. ~~Layered parallax with gyroscope~~
 2. ~~Pick any photo, subject cut-out in front of the clock, auto clock position and colours~~
 3. ~~Full depth map (MiDaS via TFLite) with a per-pixel depth shader; clock size and drag-to-place; split-flap clock~~
-4. Gallery of scenes, per-scene settings, lock-screen tuning
-5. Battery/frame-rate tuning, Play Store release
+4. ~~Gallery of scenes, per-scene settings, lock-screen tuning~~
+5. ~~Battery/frame-rate tuning~~, Play Store release: the build and store pack are ready; publishing is done in Play Console (see below)
+
+## Releasing
+
+- `./gradlew bundleRelease` builds `app-release.aab`, which is signed when `keystore.properties` or the signing secrets are set. CI uploads it as the `app-release-bundle` artifact.
+- [docs/PLAY_STORE.md](docs/PLAY_STORE.md) has the store listing text, Data safety answers, content rating, signing steps and a pre-launch checklist.
+- [PRIVACY.md](PRIVACY.md) is the privacy policy (its URL goes in Play Console). Graphics are in [docs/store/](docs/store/).
+- The app targets API 36, as Google Play requires for new apps from 31 Aug 2026.
 
 ## License
 
