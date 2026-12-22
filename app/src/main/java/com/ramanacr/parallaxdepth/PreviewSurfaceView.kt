@@ -21,16 +21,7 @@ class PreviewSurfaceView @JvmOverloads constructor(
 ) : GLSurfaceView(context, attrs) {
 
     /** Full-screen width / height, portrait. */
-    private val screenAspect: Float = run {
-        val (a, b) = if (Build.VERSION.SDK_INT >= 30) {
-            val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-            bounds.width() to bounds.height()
-        } else {
-            val m = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            context.getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(m)
-            m.widthPixels to m.heightPixels
-        }
+    private val aspect: Float = screenAspect(context)
         val w = minOf(a, b).toFloat()
         val h = maxOf(a, b).toFloat()
         if (h > 0f) w / h else 9f / 20f
@@ -41,11 +32,30 @@ class PreviewSurfaceView @JvmOverloads constructor(
         val availH = View.MeasureSpec.getSize(heightMeasureSpec)
         // Largest screen-shaped box that fits the space we're given.
         var w = availW
-        var h = (w / screenAspect).roundToInt()
+        var h = (w / aspect).roundToInt()
         if (availH in 1 until h) {
             h = availH
-            w = (h * screenAspect).roundToInt()
+            w = (h * aspect).roundToInt()
         }
         setMeasuredDimension(w, h)
+    }
+
+    companion object {
+        /** The phone's full-screen width / height in portrait. */
+        fun screenAspect(context: Context): Float {
+            val wm = context.getSystemService(WindowManager::class.java)
+            val (a, b) = if (Build.VERSION.SDK_INT >= 30) {
+                val bounds = wm.maximumWindowMetrics.bounds
+                bounds.width() to bounds.height()
+            } else {
+                val m = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(m)
+                m.widthPixels to m.heightPixels
+            }
+            val w = minOf(a, b).toFloat()
+            val h = maxOf(a, b).toFloat()
+            return if (h > 0f) w / h else 9f / 20f
+        }
     }
 }

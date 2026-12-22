@@ -36,53 +36,6 @@ class WallpaperSettings(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_CLOCK_SPEC, value.toJson()).apply()
 
-    // --- Adapters for the 1.0.0 settings screen (removed with the Compose UI) ----------
-
-    var showClock: Boolean
-        get() = clockSpec.visible
-        set(v) { clockSpec = clockSpec.copy(visible = v, dateVisible = v) }
-
-    var subjectInFront: Boolean
-        get() = clockSpec.layering != Layering.ON_TOP
-        set(v) { clockSpec = clockSpec.copy(layering = if (v) Layering.STANDARD else Layering.ON_TOP) }
-
-    var clockType: Int
-        get() = clockSpec.kind.ordinal
-        set(v) { clockSpec = clockSpec.copy(kind = ClockKind.values()[v.coerceIn(0, ClockKind.values().size - 1)]) }
-
-    var clockFont: Int
-        get() = FontCatalog.all(appContext).indexOfFirst { it.id == clockSpec.font }.coerceAtLeast(0)
-        set(v) {
-            val id = FontCatalog.all(appContext).getOrNull(v)?.id ?: FontCatalog.DEFAULT
-            clockSpec = clockSpec.copy(font = id, dateFont = id)
-        }
-
-    var clockColor: Int
-        get() = if (clockSpec.autoColor) 0 else 1
-        set(v) {
-            val preset = LegacyClock.toSpec(mapOf("clock_color" to v))
-            clockSpec = clockSpec.copy(
-                autoColor = preset.autoColor, color = preset.color, secondaryColor = preset.secondaryColor,
-                dateAutoColor = preset.dateAutoColor, dateColor = preset.dateColor,
-            )
-        }
-
-    var clockPosition: Int
-        get() = clockSpec.let { baselineToPosition(it.y + it.size / 2f) }
-        set(v) {
-            val spec = clockSpec
-            val y = positionToBaseline(v) - spec.size / 2f
-            clockSpec = spec.copy(y = y, dateY = (spec.dateY + (y - spec.y)).coerceIn(0.02f, 0.98f))
-        }
-
-    var clockX: Int
-        get() = (clockSpec.x * 100).toInt()
-        set(v) { clockSpec = clockSpec.copy(x = v / 100f, dateX = v / 100f) }
-
-    var clockSize: Int
-        get() = (((clockSpec.size / 0.16f) - 0.6f) / 0.8f * 100f).toInt().coerceIn(0, 100)
-        set(v) { clockSpec = clockSpec.copy(size = 0.16f * (0.6f + 0.8f * v.coerceIn(0, 100) / 100f)) }
-
     /** The picture is bright behind the clock (for Auto colours). Set by the scene builder. */
     val brightBackground: Boolean get() = prefs.getBoolean(KEY_BRIGHT, false)
 
@@ -128,6 +81,47 @@ class WallpaperSettings(context: Context) {
     var frameRate: Int
         get() = prefs.getInt(KEY_FRAME_RATE, FPS_AUTO)
         set(value) = prefs.edit().putInt(KEY_FRAME_RATE, value).apply()
+
+    // --- Favourites and auto wallpaper --------------------------------------------------
+
+    /** Scene ids marked as favourites in the Library. */
+    val favourites: Set<String>
+        get() = prefs.getStringSet(KEY_FAVOURITES, emptySet()).orEmpty()
+
+    fun setFavourite(id: String, on: Boolean) {
+        val next = favourites.toMutableSet().apply { if (on) add(id) else remove(id) }
+        prefs.edit().putStringSet(KEY_FAVOURITES, next).apply()
+    }
+
+    /** Change to the next favourite on a timer or on unlock. */
+    var autoWallpaper: Boolean
+        get() = prefs.getBoolean(KEY_AUTO, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO, value).putLong(KEY_AUTO_LAST, System.currentTimeMillis()).apply()
+
+    /** Minutes between changes; 0 = every unlock. See [AutoWallpaper.INTERVALS]. */
+    var autoInterval: Int
+        get() = prefs.getInt(KEY_AUTO_INTERVAL, 60)
+        set(value) = prefs.edit().putInt(KEY_AUTO_INTERVAL, value).putLong(KEY_AUTO_LAST, System.currentTimeMillis()).apply()
+
+    val autoLastChange: Long get() = prefs.getLong(KEY_AUTO_LAST, 0L)
+
+    /** Favourites that still exist. */
+    fun liveFavourites(): List<String> = favourites.filter { store.get(it) != null }
+
+    /**
+     * Switches to the next favourite if auto wallpaper is on and it's time.
+     * Called by the wallpaper when it becomes visible ([unlock] = false) or the
+     * phone is unlocked ([unlock] = true). Returns true when the scene changed.
+     */
+    fun maybeAutoRotate(nowMs: Long, unlock: Boolean): Boolean {
+        if (!autoWallpaper) return false
+        if (!AutoWallpaper.isDue(autoInterval, autoLastChange, nowMs, unlock)) return false
+        prefs.edit().putLong(KEY_AUTO_LAST, nowMs).apply()
+        val next = AutoWallpaper.next(liveFavourites(), currentScene) ?: return false
+        if (next == currentScene) return false
+        switchTo(next)
+        return true
+    }
 
     // --- Scenes ------------------------------------------------------------------------
 
@@ -192,6 +186,7 @@ class WallpaperSettings(context: Context) {
     fun deleteScene(id: String) {
         if (id == SceneStore.SAMPLE) return
         if (id == currentScene) switchTo(SceneStore.SAMPLE)
+        setFavourite(id, false)
         store.delete(id)
         appContext.deleteSharedPreferences(sceneFileName(id))
     }
@@ -241,6 +236,10 @@ class WallpaperSettings(context: Context) {
         const val KEY_UNLOCK_ZOOM = "unlock_zoom"
         const val KEY_FRAME_RATE = "frame_rate"
         const val KEY_CLOCK_SPEC = "clock_spec"
+        const val KEY_FAVOURITES = "favourites"
+        const val KEY_AUTO = "auto_wallpaper"
+        const val KEY_AUTO_INTERVAL = "auto_interval"
+        const val KEY_AUTO_LAST = "auto_last_change"
         const val KEY_HOUR_MODE = "hour_mode"
         const val KEY_LEADING_ZERO = "leading_zero"
 
@@ -266,5 +265,37 @@ class WallpaperSettings(context: Context) {
         fun positionToBaseline(position: Int) = MIN_BASELINE + SPAN * position / 100f
         fun baselineToPosition(baseline: Float) =
             ((baseline - MIN_BASELINE) / SPAN * 100f).toInt().coerceIn(0, 100)
+    }
+}
+
+/** Pure rules for auto wallpaper, kept apart so they can be unit-tested. */
+object AutoWallpaper {
+
+    /** Interval choices in minutes; 0 = every unlock. */
+    val INTERVALS = listOf(0, 15, 60, 180, 360, 720, 1440)
+
+    fun label(minutes: Int) = when {
+        minutes == 0 -> "Every unlock"
+        minutes < 60 -> "$minutes min"
+        else -> "${minutes / 60} h"
+    }
+
+    /** Due on every unlock for interval 0; otherwise once the interval has passed. */
+    fun isDue(intervalMin: Int, lastMs: Long, nowMs: Long, unlock: Boolean): Boolean =
+        if (intervalMin == 0) unlock else nowMs - lastMs >= intervalMin * 60_000L
+
+    /** The favourite after [current] (in a stable order, wrapping round), or null if there are none. */
+    fun next(favourites: List<String>, current: String): String? {
+        if (favourites.isEmpty()) return null
+        val sorted = favourites.sorted()
+        val i = sorted.indexOf(current)
+        return sorted[(i + 1) % sorted.size] // i == -1 starts at the first
+    }
+
+    /** "Next change in 1h 24m", or null when not on a timer. */
+    fun nextChangeText(intervalMin: Int, lastMs: Long, nowMs: Long): String? {
+        if (intervalMin == 0) return null
+        val left = ((lastMs + intervalMin * 60_000L - nowMs) / 60_000L).coerceAtLeast(0)
+        return if (left >= 60) "Next change in ${left / 60}h ${left % 60}m" else "Next change in ${left}m"
     }
 }

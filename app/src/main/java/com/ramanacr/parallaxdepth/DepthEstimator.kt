@@ -22,6 +22,11 @@ class DepthEstimator(context: Context) {
 
     val isModelReady: Boolean get() = modelFile.length() == MODEL_BYTES
 
+    /** Removes the downloaded model to free 66 MB; scenes keep their depth maps. */
+    fun delete() {
+        modelFile.delete()
+    }
+
     /** Blocking: call off the main thread. [progress] gets 0..100. */
     fun download(progress: (Int) -> Unit) {
         modelFile.parentFile?.mkdirs()

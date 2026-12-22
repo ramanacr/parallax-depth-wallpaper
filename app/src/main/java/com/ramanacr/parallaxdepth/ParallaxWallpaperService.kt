@@ -50,7 +50,11 @@ class ParallaxWallpaperService : WallpaperService() {
                     PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updatePowerMode()
                     // The user just unlocked. Don't ask the keyguard here: while its
                     // dismiss animation runs it can still report "locked".
-                    Intent.ACTION_USER_PRESENT -> renderer.setLocked(false)
+                    Intent.ACTION_USER_PRESENT -> {
+                        renderer.setLocked(false)
+                        // Auto wallpaper "every unlock" (or a timer that ran out while locked).
+                        if (!isPreview) settings.maybeAutoRotate(System.currentTimeMillis(), unlock = true)
+                    }
                     Intent.ACTION_SCREEN_OFF -> renderer.setLocked(!isPreview)
                     else -> updateLockState()
                 }
@@ -94,6 +98,8 @@ class ParallaxWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             this.visible = visible
             if (visible) {
+                // A timed auto-wallpaper change shows up as soon as the wallpaper is seen.
+                if (!isPreview) settings.maybeAutoRotate(System.currentTimeMillis(), unlock = false)
                 updateLockState()
                 scheduleLockRecheck()
                 updatePowerMode()

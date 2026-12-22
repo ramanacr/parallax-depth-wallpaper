@@ -32,10 +32,9 @@
         </activity>
 
         <activity
-            android:name=".GalleryActivity"
+            android:name=".FullPreviewActivity"
             android:exported="false"
-            android:label="@string/gallery_title" />
-
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <service
             android:name=".ParallaxWallpaperService"
             android:exported="true"

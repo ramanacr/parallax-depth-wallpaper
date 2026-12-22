@@ -41,7 +41,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // GitHub builds show the sponsor link; the Play build doesn't (Play payments policy).
+            buildConfigField("boolean", "SHOW_SPONSOR", "true")
+        }
         release {
+            buildConfigField("boolean", "SHOW_SPONSOR", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -60,6 +65,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {
