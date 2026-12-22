@@ -89,12 +89,15 @@ class SceneBuilder(context: Context) {
             } else {
                 0.40f
             }
-            val back = if (hasSubject) BackgroundFill.behind(photo, foreground!!) else photo
+            // Sharper cut (drops see-through parts, keeps glow) and a clean wall behind it.
+            val cut = if (hasSubject) refineCut(photo, foreground!!) else null
+            val front = cut?.first
+            val back = cut?.second ?: photo
             val bright = brightness(back, baseline) > 150
 
             val dir = store.newSceneDir()
             if (hasSubject) {
-                File(dir, SceneStore.FRONT).outputStream().use { foreground!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                File(dir, SceneStore.FRONT).outputStream().use { front!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             depth?.let { estimator ->
                 runCatching {
@@ -103,7 +106,7 @@ class SceneBuilder(context: Context) {
                 }.onFailure { Log.w(TAG, "Depth estimate failed", it) }
             }
             File(dir, SceneStore.THUMB).outputStream().use {
-                SceneStore.thumbnail(back, if (hasSubject) foreground else null).compress(Bitmap.CompressFormat.JPEG, 85, it)
+                SceneStore.thumbnail(back, front).compress(Bitmap.CompressFormat.JPEG, 85, it)
             }
             File(dir, SceneStore.FILL_V2).createNewFile() // background made with the fixed fill
             // Written last: a folder counts as a scene once back.jpg exists.
@@ -113,6 +116,24 @@ class SceneBuilder(context: Context) {
             Scene(dir.name, hasSubject, baseline, bright, note)
         }
         main.post { done(result) }
+    }
+
+    /** Refined cut-out and background ([MatteRefine]); falls back to the plain fill if it fails. */
+    private fun refineCut(photo: Bitmap, subject: Bitmap): Pair<Bitmap, Bitmap> {
+        val w = photo.width
+        val h = photo.height
+        val fg = if (subject.width == w && subject.height == h) subject else Bitmap.createScaledBitmap(subject, w, h, true)
+        return try {
+            val img = IntArray(w * h).also { photo.getPixels(it, 0, w, 0, 0, w, h) }
+            val sub = IntArray(w * h).also { fg.getPixels(it, 0, w, 0, 0, w, h) }
+            val r = MatteRefine.refine(img, sub, w, h)
+            if (r.keptOriginal) Log.i(TAG, "Busy background: kept the segmenter's matte")
+            Bitmap.createBitmap(r.front, w, h, Bitmap.Config.ARGB_8888) to
+                Bitmap.createBitmap(r.back, w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "Not enough memory to refine the cut; using the plain one", e)
+            fg to BackgroundFill.behind(photo, fg)
+        }
     }
 
     private class SubjectStats(val coverage: Float, val topFraction: Float)
