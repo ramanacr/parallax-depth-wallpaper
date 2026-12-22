@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.opengl.GLSurfaceView
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
@@ -32,6 +34,8 @@ class ParallaxWallpaperService : WallpaperService() {
         private lateinit var keyguard: KeyguardManager
         private lateinit var power: PowerManager
         private var visible = false
+        private val main = Handler(Looper.getMainLooper())
+        private val recheckLock = Runnable { updateLockState() }
 
         // Kept as a field: SharedPreferences holds listeners only weakly.
         private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -42,8 +46,15 @@ class ParallaxWallpaperService : WallpaperService() {
         /** Screen on/off, unlock and battery saver changes. */
         private val systemReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) updatePowerMode()
-                updateLockState()
+                when (intent.action) {
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updatePowerMode()
+                    // The user just unlocked. Don't ask the keyguard here: while its
+                    // dismiss animation runs it can still report "locked".
+                    Intent.ACTION_USER_PRESENT -> renderer.setLocked(false)
+                    Intent.ACTION_SCREEN_OFF -> renderer.setLocked(!isPreview)
+                    else -> updateLockState()
+                }
+                scheduleLockRecheck()
             }
         }
 
@@ -84,6 +95,7 @@ class ParallaxWallpaperService : WallpaperService() {
             this.visible = visible
             if (visible) {
                 updateLockState()
+                scheduleLockRecheck()
                 updatePowerMode()
                 glView.onResume()
                 driver.start()
@@ -97,6 +109,13 @@ class ParallaxWallpaperService : WallpaperService() {
         private fun updateLockState() {
             // The picker's preview behaves like the home screen.
             renderer.setLocked(!isPreview && keyguard.isKeyguardLocked)
+        }
+
+        /** Asks the keyguard again once its animations have settled. */
+        private fun scheduleLockRecheck() {
+            main.removeCallbacks(recheckLock)
+            main.postDelayed(recheckLock, 700)
+            main.postDelayed(recheckLock, 2000)
         }
 
         /** Battery saver: fewer frames and a slower sensor. */
@@ -119,6 +138,7 @@ class ParallaxWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             settings.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
+            main.removeCallbacksAndMessages(null)
             runCatching { unregisterReceiver(systemReceiver) }
             driver.stop()
             tilt.stop()

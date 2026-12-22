@@ -71,6 +71,7 @@ class ParallaxRenderer(
         if (locked && !isLocked && unlockZoomEnabled) revealStartMs = SystemClock.uptimeMillis()
         if (isLocked != locked) {
             locked = isLocked
+            clockStyleVersion++ // redraw the clock for the new screen
             invalidate()
         }
     }
