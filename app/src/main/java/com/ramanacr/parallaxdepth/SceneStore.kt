@@ -1,7 +1,12 @@
 package com.ramanacr.parallaxdepth
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * Saved scenes on disk: one folder per photo the user turned into a wallpaper,
@@ -47,8 +52,10 @@ class SceneStore(context: Context) {
         val entry = get(id)
         if (entry == null || entry.isSample) return ParallaxRenderer.SAMPLE_LAYERS
         return buildList {
-            add(Layer(entry.back!!.absolutePath, 0.0f, isFile = true, depthMapPath = entry.depth?.absolutePath))
-            entry.front?.let { add(Layer(it.absolutePath, 1.0f, isFile = true)) }
+            // The file times are part of the layer, so a repaired picture reloads.
+            val back = entry.back!!
+            add(Layer(back.absolutePath, 0.0f, isFile = true, depthMapPath = entry.depth?.absolutePath, version = back.lastModified()))
+            entry.front?.let { add(Layer(it.absolutePath, 1.0f, isFile = true, version = it.lastModified())) }
         }
     }
 
@@ -58,5 +65,20 @@ class SceneStore(context: Context) {
         const val FRONT = "front.png"
         const val DEPTH = "depth.png"
         const val THUMB = "thumb.jpg"
+        /** Marks a background made (or repaired) with the gap fill that can't leave black areas. */
+        const val FILL_V2 = "fill_v2"
+
+        /** Small picture for the gallery: background with the subject on top. */
+        fun thumbnail(back: Bitmap, front: Bitmap?): Bitmap {
+            val w = 270
+            val h = (w * back.height.toFloat() / back.width).roundToInt()
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            val dst = Rect(0, 0, w, h)
+            canvas.drawBitmap(back, null, dst, paint)
+            front?.let { canvas.drawBitmap(it, null, dst, paint) }
+            return out
+        }
     }
 }

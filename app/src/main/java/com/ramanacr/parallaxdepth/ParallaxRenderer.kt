@@ -31,6 +31,8 @@ data class Layer(
     val depth: Float,
     val isFile: Boolean = false,
     val depthMapPath: String? = null,
+    /** Changes when the file is rewritten, so the scene reloads. */
+    val version: Long = 0L,
 )
 
 /**

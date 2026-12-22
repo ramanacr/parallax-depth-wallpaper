@@ -43,6 +43,15 @@ class AppState(context: Context) {
 
     init {
         settings.applyTo(renderer)
+        // Scenes made before 2.0.1 may have black areas behind the subject: refill them once.
+        worker.execute {
+            val repaired = SceneRepair.run(appContext, depth)
+            if (repaired > 0) main.post {
+                // Tell the running wallpaper too (it listens to settings changes).
+                settings.prefs.edit().putLong(WallpaperSettings.KEY_SCENES_REPAIRED, System.currentTimeMillis()).apply()
+                reload()
+            }
+        }
     }
 
     // --- Clock editing ------------------------------------------------------------------

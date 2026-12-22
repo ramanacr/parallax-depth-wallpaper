@@ -240,6 +240,7 @@ class WallpaperSettings(context: Context) {
         const val KEY_FRAME_RATE = "frame_rate"
         const val KEY_CLOCK_SPEC = "clock_spec"
         const val KEY_FAVOURITES = "favourites"
+        const val KEY_SCENES_REPAIRED = "scenes_repaired"
         const val KEY_AUTO = "auto_wallpaper"
         const val KEY_AUTO_INTERVAL = "auto_interval"
         const val KEY_AUTO_LAST = "auto_last_change"

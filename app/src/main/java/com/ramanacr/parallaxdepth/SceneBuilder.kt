@@ -89,7 +89,7 @@ class SceneBuilder(context: Context) {
             } else {
                 0.40f
             }
-            val back = if (hasSubject) fillBehind(photo, foreground!!) else photo
+            val back = if (hasSubject) BackgroundFill.behind(photo, foreground!!) else photo
             val bright = brightness(back, baseline) > 150
 
             val dir = store.newSceneDir()
@@ -103,8 +103,9 @@ class SceneBuilder(context: Context) {
                 }.onFailure { Log.w(TAG, "Depth estimate failed", it) }
             }
             File(dir, SceneStore.THUMB).outputStream().use {
-                thumbnail(back, if (hasSubject) foreground else null).compress(Bitmap.CompressFormat.JPEG, 85, it)
+                SceneStore.thumbnail(back, if (hasSubject) foreground else null).compress(Bitmap.CompressFormat.JPEG, 85, it)
             }
+            File(dir, SceneStore.FILL_V2).createNewFile() // background made with the fixed fill
             // Written last: a folder counts as a scene once back.jpg exists.
             File(dir, SceneStore.BACK).outputStream().use { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
 
@@ -112,19 +113,6 @@ class SceneBuilder(context: Context) {
             Scene(dir.name, hasSubject, baseline, bright, note)
         }
         main.post { done(result) }
-    }
-
-    /** Small picture for the gallery: background with the subject on top. */
-    private fun thumbnail(back: Bitmap, front: Bitmap?): Bitmap {
-        val w = THUMB_WIDTH
-        val h = (w * back.height.toFloat() / back.width).roundToInt()
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        val dst = Rect(0, 0, w, h)
-        canvas.drawBitmap(back, null, dst, paint)
-        front?.let { canvas.drawBitmap(it, null, dst, paint) }
-        return out
     }
 
     private class SubjectStats(val coverage: Float, val topFraction: Float)
@@ -154,51 +142,6 @@ class SceneBuilder(context: Context) {
         }
         val coverage = if (sampled == 0L) 0f else solid.toFloat() / sampled
         return SubjectStats(coverage, if (top < 0) 1f else top.toFloat() / h)
-    }
-
-    /**
-     * Removes the subject (slightly enlarged) from the photo and fills the hole
-     * from the surrounding colours with a push-pull pyramid.
-     */
-    private fun fillBehind(photo: Bitmap, fg: Bitmap): Bitmap {
-        val holes = photo.copy(Bitmap.Config.ARGB_8888, true)
-        val canvas = Canvas(holes)
-        val erase = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
-        val r = max(2, photo.width / 120).toFloat()
-        for (dx in floatArrayOf(-r, 0f, r)) for (dy in floatArrayOf(-r, 0f, r)) {
-            canvas.drawBitmap(fg, dx, dy, erase)
-        }
-        return pushPullFill(holes)
-    }
-
-    private fun pushPullFill(src: Bitmap): Bitmap {
-        // Push: halve repeatedly. Filtered scaling averages premultiplied pixels,
-        // so transparent holes take on the colour of their surroundings.
-        val levels = arrayListOf(src)
-        var cur = src
-        while (cur.width > 8 && cur.height > 8) {
-            cur = Bitmap.createScaledBitmap(cur, cur.width / 2, cur.height / 2, true)
-            levels.add(cur)
-        }
-        // Pull: from coarse to fine, draw each finer level over the enlarged coarser one.
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        var acc = levels.last()
-        for (i in levels.size - 2 downTo 0) {
-            val lvl = levels[i]
-            val up = Bitmap.createBitmap(lvl.width, lvl.height, Bitmap.Config.ARGB_8888)
-            Canvas(up).apply {
-                drawBitmap(acc, null, Rect(0, 0, lvl.width, lvl.height), paint)
-                drawBitmap(lvl, 0f, 0f, null)
-            }
-            acc = up
-        }
-        // getPixels returns un-premultiplied colours: make every pixel opaque.
-        val w = acc.width
-        val h = acc.height
-        val px = IntArray(w * h)
-        acc.getPixels(px, 0, w, 0, 0, w, h)
-        for (i in px.indices) px[i] = px[i] or OPAQUE
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /** Mean brightness (0..255) of the area the clock covers. */
@@ -256,7 +199,6 @@ class SceneBuilder(context: Context) {
     private companion object {
         const val TAG = "SceneBuilder"
         const val MAX_SIDE = 2048
-        const val THUMB_WIDTH = 270
         const val MIN_COVERAGE = 0.01f
         const val MAX_COVERAGE = 0.85f
         const val OPAQUE = 0xFF000000.toInt()
