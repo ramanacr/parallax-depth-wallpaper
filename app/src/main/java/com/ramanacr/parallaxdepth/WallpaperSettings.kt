@@ -24,45 +24,64 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getInt(KEY_INTENSITY, 60)
         set(value) = prefs.edit().putInt(KEY_INTENSITY, value.coerceIn(0, 100)).apply()
 
-    /** Draw the date and time. */
+    /**
+     * Everything the Studio edits about the clock and date, for the current scene.
+     * Scenes saved by 1.0.0 have separate keys instead; they are converted on read.
+     */
+    var clockSpec: ClockSpec
+        get() {
+            prefs.getString(KEY_CLOCK_SPEC, null)?.let { return ClockSpec.fromJson(it) }
+            val all = prefs.all
+            return if (LegacyClock.hasLegacyKeys(all)) LegacyClock.toSpec(all) else ClockSpec()
+        }
+        set(value) = prefs.edit().putString(KEY_CLOCK_SPEC, value.toJson()).apply()
+
+    // --- Adapters for the 1.0.0 settings screen (removed with the Compose UI) ----------
+
     var showClock: Boolean
-        get() = prefs.getBoolean(KEY_SHOW_CLOCK, true)
-        set(value) = prefs.edit().putBoolean(KEY_SHOW_CLOCK, value).apply()
+        get() = clockSpec.visible
+        set(v) { clockSpec = clockSpec.copy(visible = v, dateVisible = v) }
 
-    /** The subject covers the clock (depth effect); off = clock on top of everything. */
     var subjectInFront: Boolean
-        get() = prefs.getBoolean(KEY_SUBJECT_IN_FRONT, true)
-        set(value) = prefs.edit().putBoolean(KEY_SUBJECT_IN_FRONT, value).apply()
+        get() = clockSpec.layering != Layering.ON_TOP
+        set(v) { clockSpec = clockSpec.copy(layering = if (v) Layering.STANDARD else Layering.ON_TOP) }
 
-    /** 0 = digital, 1 = airport split-flap board. */
     var clockType: Int
-        get() = prefs.getInt(KEY_CLOCK_TYPE, 0)
-        set(value) = prefs.edit().putInt(KEY_CLOCK_TYPE, value).apply()
+        get() = clockSpec.kind.ordinal
+        set(v) { clockSpec = clockSpec.copy(kind = ClockKind.values()[v.coerceIn(0, ClockKind.values().size - 1)]) }
 
-    /** Index into [ClockOverlay.fontOptions]. */
     var clockFont: Int
-        get() = prefs.getInt(KEY_CLOCK_FONT, 0)
-        set(value) = prefs.edit().putInt(KEY_CLOCK_FONT, value).apply()
+        get() = FontCatalog.all(appContext).indexOfFirst { it.id == clockSpec.font }.coerceAtLeast(0)
+        set(v) {
+            val id = FontCatalog.all(appContext).getOrNull(v)?.id ?: FontCatalog.DEFAULT
+            clockSpec = clockSpec.copy(font = id, dateFont = id)
+        }
 
-    /** Index into [ClockOverlay.COLORS]; 0 = Auto. */
     var clockColor: Int
-        get() = prefs.getInt(KEY_CLOCK_COLOR, 0)
-        set(value) = prefs.edit().putInt(KEY_CLOCK_COLOR, value).apply()
+        get() = if (clockSpec.autoColor) 0 else 1
+        set(v) {
+            val preset = LegacyClock.toSpec(mapOf("clock_color" to v))
+            clockSpec = clockSpec.copy(
+                autoColor = preset.autoColor, color = preset.color, secondaryColor = preset.secondaryColor,
+                dateAutoColor = preset.dateAutoColor, dateColor = preset.dateColor,
+            )
+        }
 
-    /** 0..100: clock height on screen, top to bottom. */
     var clockPosition: Int
-        get() = prefs.getInt(KEY_CLOCK_POSITION, baselineToPosition(0.40f))
-        set(value) = prefs.edit().putInt(KEY_CLOCK_POSITION, value.coerceIn(0, 100)).apply()
+        get() = clockSpec.let { baselineToPosition(it.y + it.size / 2f) }
+        set(v) {
+            val spec = clockSpec
+            val y = positionToBaseline(v) - spec.size / 2f
+            clockSpec = spec.copy(y = y, dateY = (spec.dateY + (y - spec.y)).coerceIn(0.02f, 0.98f))
+        }
 
-    /** 0..100: clock left–right position, 50 = centred. */
     var clockX: Int
-        get() = prefs.getInt(KEY_CLOCK_X, 50)
-        set(value) = prefs.edit().putInt(KEY_CLOCK_X, value.coerceIn(0, 100)).apply()
+        get() = (clockSpec.x * 100).toInt()
+        set(v) { clockSpec = clockSpec.copy(x = v / 100f, dateX = v / 100f) }
 
-    /** 0..100: clock size, 50 = normal. */
     var clockSize: Int
-        get() = prefs.getInt(KEY_CLOCK_SIZE, 50)
-        set(value) = prefs.edit().putInt(KEY_CLOCK_SIZE, value.coerceIn(0, 100)).apply()
+        get() = (((clockSpec.size / 0.16f) - 0.6f) / 0.8f * 100f).toInt().coerceIn(0, 100)
+        set(v) { clockSpec = clockSpec.copy(size = 0.16f * (0.6f + 0.8f * v.coerceIn(0, 100) / 100f)) }
 
     /** The picture is bright behind the clock (for Auto colours). Set by the scene builder. */
     val brightBackground: Boolean get() = prefs.getBoolean(KEY_BRIGHT, false)
@@ -94,6 +113,17 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getBoolean(KEY_UNLOCK_ZOOM, true)
         set(value) = prefs.edit().putBoolean(KEY_UNLOCK_ZOOM, value).apply()
 
+    /** 0 = follow the phone, 1 = 12-hour, 2 = 24-hour. */
+    var hourMode: Int
+        get() = prefs.getInt(KEY_HOUR_MODE, 0)
+        set(value) = prefs.edit().putInt(KEY_HOUR_MODE, value).apply()
+
+    var leadingZero: Boolean
+        get() = prefs.getBoolean(KEY_LEADING_ZERO, true)
+        set(value) = prefs.edit().putBoolean(KEY_LEADING_ZERO, value).apply()
+
+    fun timeOptions() = TimeOptions(hourMode, leadingZero)
+
     /** See [FPS_AUTO] etc. */
     var frameRate: Int
         get() = prefs.getInt(KEY_FRAME_RATE, FPS_AUTO)
@@ -106,18 +136,24 @@ class WallpaperSettings(context: Context) {
 
     /** Makes a newly built scene current, starting from the values the builder picked. */
     fun useNewScene(scene: SceneBuilder.Scene) {
+        val cur = clockSpec
+        val y = (scene.clockBaseline - cur.size / 2f).coerceIn(0.08f, 0.9f)
+        val spec = cur.copy(
+            x = 0.5f,
+            y = y,
+            dateX = 0.5f,
+            dateY = (y - cur.size / 2f - 0.04f).coerceAtLeast(0.04f),
+            // No subject found: nothing can cover the clock, so draw it on top.
+            layering = when {
+                !scene.hasSubject -> Layering.ON_TOP
+                cur.layering == Layering.ON_TOP -> Layering.STANDARD
+                else -> cur.layering
+            },
+        )
         sceneFile(scene.id).edit()
-            .putInt(KEY_CLOCK_POSITION, baselineToPosition(scene.clockBaseline))
-            .putInt(KEY_CLOCK_X, 50)
+            .putString(KEY_CLOCK_SPEC, spec.toJson())
             .putBoolean(KEY_BRIGHT, scene.brightBehindClock)
-            .putBoolean(KEY_SUBJECT_IN_FRONT, scene.hasSubject)
-            // Keep the look the user already chose for the clock.
-            .putInt(KEY_CLOCK_TYPE, clockType)
-            .putInt(KEY_CLOCK_FONT, clockFont)
-            .putInt(KEY_CLOCK_COLOR, clockColor)
-            .putInt(KEY_CLOCK_SIZE, clockSize)
             .putInt(KEY_INTENSITY, intensity)
-            .putBoolean(KEY_SHOW_CLOCK, showClock)
             .commit()
         switchTo(scene.id)
     }
@@ -131,7 +167,9 @@ class WallpaperSettings(context: Context) {
             when (val v = from[key]) {
                 is Int -> edit.putInt(key, v)
                 is Boolean -> edit.putBoolean(key, v)
-                null -> if (key in SCENE_DEFAULTS_RESET) edit.remove(key)
+                is String -> edit.putString(key, v)
+                // Nothing saved for this scene: fall back to defaults (but keep the depth intensity).
+                null -> if (key != KEY_INTENSITY) edit.remove(key)
             }
         }
         edit.putString(KEY_SCENE, id).commit()
@@ -145,6 +183,7 @@ class WallpaperSettings(context: Context) {
             when (val v = now[key]) {
                 is Int -> to.putInt(key, v)
                 is Boolean -> to.putBoolean(key, v)
+                is String -> to.putString(key, v)
             }
         }
         to.apply()
@@ -162,17 +201,6 @@ class WallpaperSettings(context: Context) {
 
     fun layers(): List<Layer> = store.layers(currentScene)
 
-    fun clockStyle() = ClockStyle(
-        visible = showClock,
-        onTop = !subjectInFront,
-        fontIndex = clockFont,
-        colorIndex = clockColor,
-        baseline = positionToBaseline(clockPosition),
-        brightBackground = brightBackground,
-        splitFlap = clockType == 1,
-        size = 0.6f + 0.8f * clockSize / 100f,
-        centerX = clockX / 100f,
-    )
 
     /** Pushes the current values into a renderer. */
     fun applyTo(renderer: ParallaxRenderer) {
@@ -182,7 +210,7 @@ class WallpaperSettings(context: Context) {
         renderer.unlockZoomEnabled = unlockZoom
         renderer.clockWhere = clockWhere
         renderer.setLayers(layers())
-        renderer.setClockStyle(clockStyle())
+        renderer.setClock(clockSpec, timeOptions())
         renderer.invalidate()
     }
 
@@ -212,6 +240,9 @@ class WallpaperSettings(context: Context) {
         const val KEY_CLOCK_WHERE = "clock_where"
         const val KEY_UNLOCK_ZOOM = "unlock_zoom"
         const val KEY_FRAME_RATE = "frame_rate"
+        const val KEY_CLOCK_SPEC = "clock_spec"
+        const val KEY_HOUR_MODE = "hour_mode"
+        const val KEY_LEADING_ZERO = "leading_zero"
 
         const val CLOCK_EVERYWHERE = 0
         const val CLOCK_HOME_ONLY = 1
@@ -221,18 +252,19 @@ class WallpaperSettings(context: Context) {
         const val FPS_60 = 1
         const val FPS_30 = 2
 
+        /** Saved per scene. The 1.0.0 clock keys are listed so old scenes still convert. */
         private val PER_SCENE_KEYS = listOf(
-            KEY_INTENSITY, KEY_SHOW_CLOCK, KEY_SUBJECT_IN_FRONT, KEY_CLOCK_TYPE, KEY_CLOCK_FONT,
-            KEY_CLOCK_COLOR, KEY_CLOCK_POSITION, KEY_CLOCK_X, KEY_CLOCK_SIZE, KEY_BRIGHT,
+            KEY_INTENSITY, KEY_CLOCK_SPEC, KEY_BRIGHT,
+            KEY_SHOW_CLOCK, KEY_SUBJECT_IN_FRONT, KEY_CLOCK_TYPE, KEY_CLOCK_FONT, KEY_CLOCK_COLOR,
+            KEY_CLOCK_POSITION, KEY_CLOCK_X, KEY_CLOCK_SIZE,
         )
 
-        /** Picture-specific values that fall back to defaults when a scene has none saved. */
-        private val SCENE_DEFAULTS_RESET = setOf(KEY_CLOCK_POSITION, KEY_BRIGHT, KEY_SUBJECT_IN_FRONT)
+        private const val MIN_BASELINE = 0.22f
+        private const val MAX_BASELINE = 0.70f
+        private const val SPAN = MAX_BASELINE - MIN_BASELINE
 
-        private const val SPAN = ClockOverlay.MAX_BASELINE - ClockOverlay.MIN_BASELINE
-
-        fun positionToBaseline(position: Int) = ClockOverlay.MIN_BASELINE + SPAN * position / 100f
+        fun positionToBaseline(position: Int) = MIN_BASELINE + SPAN * position / 100f
         fun baselineToPosition(baseline: Float) =
-            ((baseline - ClockOverlay.MIN_BASELINE) / SPAN * 100f).toInt().coerceIn(0, 100)
+            ((baseline - MIN_BASELINE) / SPAN * 100f).toInt().coerceIn(0, 100)
     }
 }

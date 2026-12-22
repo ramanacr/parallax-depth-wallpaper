@@ -4,211 +4,359 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Typeface
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.text.format.DateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.sin
 
-/** Everything that decides how the clock looks. Equal styles draw the same clock. */
-data class ClockStyle(
-    val visible: Boolean = true,
-    /** Draw the clock over every layer instead of behind the subject. */
-    val onTop: Boolean = false,
-    val fontIndex: Int = 0,
-    /** Index into [ClockOverlay.COLORS]; 0 = Auto. */
-    val colorIndex: Int = 0,
-    /** Baseline of the time digits, as a fraction of the screen height. */
-    val baseline: Float = 0.40f,
-    /** For Auto colours: the picture behind the clock is bright, so use dark text. */
-    val brightBackground: Boolean = false,
-    /** Airport split-flap board instead of plain digits. */
-    val splitFlap: Boolean = false,
-    /** 1 = normal size; 0.6..1.4. */
-    val size: Float = 1f,
-    /** Horizontal centre of the clock, as a fraction of the screen width (0.5 = centred). */
-    val centerX: Float = 0.5f,
-)
-
-/** A horizontal strip of the screen holding the clock; [top] and [height] are fractions of the screen height. */
+/** A horizontal strip of the screen holding clock pixels; [top] and [height] are fractions of the screen height. */
 class ClockBand(val bitmap: Bitmap, val top: Float, val height: Float)
 
+/** The clock split in two: [back] goes behind the subject, [front] in front of it. */
+class ClockFrame(val back: ClockBand?, val front: ClockBand?)
+
 /**
- * Draws the date and time onto a transparent, screen-sized bitmap. The renderer
- * puts that bitmap between two image layers, so the foreground can overlap
- * the digits ("depth effect" clock).
+ * Draws the time and date as the Studio describes them ([ClockSpec]).
+ *
+ * Two passes: a layout pass works out every piece of text, its transform and
+ * the screen area it covers (with room for strokes, shadows and glows); a
+ * draw pass then paints only that strip, separately for the parts behind and
+ * in front of the subject. Uploading a strip instead of the whole screen keeps
+ * per-second formats cheap.
  */
 class ClockOverlay(private val context: Context) {
 
-    /** Font choices: the built-in Android families plus any TTF/OTF in assets/fonts/. */
-    data class FontOption(val label: String, val load: (Context) -> Typeface, val scaleX: Float)
+    /** Average colour of the picture behind a screen rectangle (fractions), or null if unknown. */
+    fun interface Backdrop {
+        fun color(left: Float, top: Float, right: Float, bottom: Float): Int?
+    }
 
-    /** Colour presets: hours, minutes, date. */
-    data class ColorOption(val label: String, val hours: Int, val minutes: Int, val date: Int)
-
-    private var fontCache: List<FontOption>? = null
     private val flip = FlipClockDrawer()
+    private val bounds = Rect()
 
     /** True while a split-flap card is moving: the renderer then redraws every frame. */
     fun isAnimating(nowMs: Long) = flip.isAnimating(nowMs)
 
-    /**
-     * Draws the clock for a screen of [width] x [height] px, returning only the
-     * strip it occupies, so redrawing it every frame during a flip stays cheap.
-     */
-    fun render(width: Int, height: Int, style: ClockStyle, nowMs: Long, backdrop: Backdrop? = null): ClockBand =
-        if (style.splitFlap) renderFlip(width, height, style, nowMs) else renderDigital(width, height, style, backdrop)
+    /** How often the clock needs redrawing, in ms. */
+    fun tickMs(spec: ClockSpec) = if (spec.kind == ClockKind.DIGITAL && spec.format.seconds) 1_000L else 60_000L
 
-    /** Brightness of the picture behind the clock: mean luminance 0..1 of a strip (fractions of screen height). */
-    fun interface Backdrop {
-        fun luminance(top: Float, bottom: Float): Float
+    fun render(width: Int, height: Int, spec: ClockSpec, time: TimeOptions, nowMs: Long, backdrop: Backdrop?): ClockFrame {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val is24 = when (time.hourMode) {
+            1 -> false
+            2 -> true
+            else -> DateFormat.is24HourFormat(context)
+        }
+        val hh = TimeText.hours(cal.get(Calendar.HOUR_OF_DAY), is24, time.leadingZero)
+        val mm = TimeText.twoDigits(cal.get(Calendar.MINUTE))
+        val ss = TimeText.twoDigits(cal.get(Calendar.SECOND))
+        val amPm = if (is24) "" else if (cal.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM"
+
+        if (spec.kind == ClockKind.SPLIT_FLAP) {
+            if (!spec.visible) return ClockFrame(null, null)
+            return renderFlip(width, height, spec, hh.padStart(2, '0') + mm, amPm, cal, nowMs)
+        }
+
+        val ops = ArrayList<DrawOp>()
+        val k = width / 1080f // pixel values in the spec are for a 1080 px wide screen
+        if (spec.visible) layoutTime(ops, width, height, k, spec, TimeText.lines(spec.format, hh, mm, ss), backdrop)
+        if (spec.dateVisible) layoutDate(ops, width, height, k, spec, cal, backdrop)
+        return ClockFrame(
+            paintLayer(ops.filter { !it.front }, width, height),
+            paintLayer(ops.filter { it.front }, width, height),
+        )
     }
 
-    private fun renderFlip(width: Int, height: Int, style: ClockStyle, nowMs: Long): ClockBand {
-        val now = Date(nowMs)
-        val is24h = DateFormat.is24HourFormat(context)
-        val digits = DateFormat.format(if (is24h) "HHmm" else "hhmm", now).toString()
-        val weekday = DateFormat.format("EEE d MMM", now).toString().uppercase(Locale.getDefault())
-        val amPm = if (is24h) "" else DateFormat.format("a", now).toString().uppercase(Locale.getDefault())
+    // --- Layout ---------------------------------------------------------------------
+
+    /** One piece of text to paint: where it lands on screen, and how to draw it. */
+    private class DrawOp(val front: Boolean, val screenBounds: RectF, val draw: (Canvas) -> Unit)
+
+    private fun layoutTime(
+        ops: MutableList<DrawOp>, w: Int, h: Int, k: Float, spec: ClockSpec,
+        lines: List<List<TimeToken>>, backdrop: Backdrop?,
+    ) {
+        val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = FontCatalog.typeface(context, spec.font)
+            letterSpacing = spec.letterSpacing
+            textSize = 100f
+        }
+        // Size so a digit's height is spec.size of the screen height.
+        base.getTextBounds("8", 0, 1, bounds)
+        base.textSize = 100f * (spec.size * h) / bounds.height().coerceAtLeast(1)
+        base.getTextBounds("8", 0, 1, bounds)
+        val capH = bounds.height().toFloat()
+        val lineGap = capH * 0.12f
+        val fm = base.fontMetrics
+
+        val lineWidths = lines.map { line -> line.sumOf { base.measureText(it.text).toDouble() }.toFloat() }
+        val blockW = lineWidths.maxOrNull() ?: 0f
+        val blockH = capH * lines.size + lineGap * (lines.size - 1)
+        val cx = spec.x * w
+        val cy = spec.y * h
+
+        // Colours: from the picture behind the time when Auto.
+        val bg = backdrop?.color(
+            frac(cx - blockW / 2, w), frac(cy - blockH / 2, h), frac(cx + blockW / 2, w), frac(cy + blockH / 2, h),
+        )
+        val bright = bg != null && luma(bg) > BRIGHT
+        var primary = if (spec.autoColor) (if (bright) DARK_TEXT else Color.WHITE) else spec.color
+        var secondary = spec.secondaryColor ?: primary
+        var alpha = spec.opacity
+        if (spec.atmosphere && bg != null) {
+            val haze = scale(bg, spec.atmosphereLuma)
+            primary = mix(primary, haze, spec.atmosphereAmount)
+            secondary = mix(secondary, haze, spec.atmosphereAmount)
+            alpha *= spec.atmosphereOpacity
+        }
+        val edgeColor = scale(bg ?: Color.GRAY, spec.edgeLuma)
+        val shader = if (spec.gradient) gradient(spec, blockW, blockH, primary, secondary) else null
+
+        // Local (block-centred) -> screen.
+        val toScreen = transform(spec, blockW, blockH).apply { postTranslate(cx, cy) }
+        val pad = effectPadding(spec, k, base.textSize)
+
+        lines.forEachIndexed { i, line ->
+            val baseline = -blockH / 2f + capH * (i + 1) + lineGap * i
+            var x = -lineWidths[i] / 2f
+            for (t in line) {
+                val tokenW = base.measureText(t.text)
+                val local = RectF(x - pad, baseline + fm.ascent - pad, x + tokenW + pad, baseline + fm.descent + pad)
+                val screen = RectF(local).also { toScreen.mapRect(it) }
+                val fill = if (t.role == TimeRole.HOURS || t.role == TimeRole.SEPARATOR) primary else secondary
+                val tx = x
+                ops += DrawOp(TimeText.inFront(spec.layering, t.role), screen) { canvas ->
+                    canvas.concat(toScreen)
+                    drawToken(canvas, t, tx, baseline, base, spec, k, fill, shader, alpha, edgeColor, spec.autoColor && bg != null)
+                }
+                x += tokenW
+            }
+        }
+    }
+
+    private fun layoutDate(
+        ops: MutableList<DrawOp>, w: Int, h: Int, k: Float, spec: ClockSpec, cal: Calendar, backdrop: Backdrop?,
+    ) {
+        var text = DateFormat.format(spec.dateStyle.pattern, cal).toString()
+        if (spec.dateAllCaps) text = text.uppercase(Locale.getDefault())
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = FontCatalog.typeface(context, spec.dateFont)
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.06f
+            textSize = 100f
+        }
+        paint.getTextBounds("H", 0, 1, bounds)
+        paint.textSize = 100f * (spec.dateSize * h) / bounds.height().coerceAtLeast(1)
+        val textW = paint.measureText(text)
+        val capH = spec.dateSize * h
+        val cx = spec.dateX * w
+        val cy = spec.dateY * h
+
+        val bg = backdrop?.color(frac(cx - textW / 2, w), frac(cy - capH, h), frac(cx + textW / 2, w), frac(cy + capH, h))
+        val color = if (spec.dateAutoColor) (if (bg != null && luma(bg) > BRIGHT) DARK_TEXT else Color.WHITE) else spec.dateColor
+        paint.color = color
+        paint.alpha = (spec.opacity * 255).toInt().coerceIn(0, 255)
+        when {
+            spec.shadow -> paint.setShadowLayer(
+                max(spec.shadowBlur * k * 0.5f, 0.5f), spec.shadowX * k * 0.5f, spec.shadowY * k * 0.5f,
+                withAlpha(spec.shadowColor, spec.shadowOpacity),
+            )
+            spec.dateAutoColor && bg != null -> paint.setShadowLayer(paint.textSize * 0.08f, 0f, 0f, glowFor(color))
+        }
+
+        val toScreen = Matrix().apply { postRotate(spec.dateRotation); postTranslate(cx, cy) }
+        val pad = capH * 0.6f + (if (spec.shadow) (abs(spec.shadowX) + abs(spec.shadowY) + spec.shadowBlur) * k else 0f)
+        val local = RectF(-textW / 2 - pad, -capH - pad, textW / 2 + pad, capH + pad)
+        val screen = RectF(local).also { toScreen.mapRect(it) }
+        ops += DrawOp(spec.layering == Layering.ON_TOP, screen) { canvas ->
+            canvas.concat(toScreen)
+            canvas.drawText(text, 0f, capH / 2f, paint)
+        }
+    }
+
+    // --- Draw -----------------------------------------------------------------------
+
+    /** Paints the ops into one strip just tall enough to hold them, or null if there are none. */
+    private fun paintLayer(ops: List<DrawOp>, w: Int, h: Int): ClockBand? {
+        if (ops.isEmpty()) return null
+        val union = RectF(ops[0].screenBounds)
+        for (op in ops) union.union(op.screenBounds)
+        if (union.right < 0 || union.left > w || union.bottom < 0 || union.top > h) return null // all off screen
+        val top = floor(union.top).toInt().coerceIn(0, h - 1)
+        val bottom = ceil(union.bottom).toInt().coerceIn(top + 1, h)
+
+        val bitmap = Bitmap.createBitmap(w, bottom - top, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        for (op in ops) {
+            canvas.save()
+            canvas.translate(0f, -top.toFloat())
+            op.draw(canvas)
+            canvas.restore()
+        }
+        return ClockBand(bitmap, top / h.toFloat(), (bottom - top) / h.toFloat())
+    }
+
+    private fun drawToken(
+        canvas: Canvas, t: TimeToken, x: Float, y: Float, base: Paint, spec: ClockSpec, k: Float,
+        fill: Int, shader: Shader?, alpha: Float, edgeColor: Int, contrastGlow: Boolean,
+    ) {
+        val a = (alpha * 255).toInt().coerceIn(0, 255)
+
+        // 1. Edge stroke coloured from the picture, behind the fill.
+        if (spec.edge && spec.edgeWidth > 0f) {
+            val p = Paint(base).apply {
+                style = Paint.Style.STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = spec.edgeWidth * k * 2f // half of it shows outside the fill
+                color = edgeColor
+                this.alpha = a
+                if (spec.edgeGlow > 0f) setShadowLayer(spec.edgeGlow * k * 2f, 0f, 0f, edgeColor)
+            }
+            canvas.drawText(t.text, x, y, p)
+        }
+
+        // 2. Fill, unless "stroke only" applies to this part.
+        val targeted = spec.stroke && when (spec.strokeTarget) {
+            StrokeTarget.ALL -> true
+            StrokeTarget.HOURS -> t.role == TimeRole.HOURS
+            StrokeTarget.MINUTES -> t.role == TimeRole.MINUTES || t.role == TimeRole.SECONDS
+        }
+        if (!targeted || spec.fillAndStroke) {
+            val p = Paint(base).apply {
+                style = Paint.Style.FILL
+                color = fill
+                this.shader = shader
+                this.alpha = a
+                when {
+                    spec.shadow -> setShadowLayer(
+                        max(spec.shadowBlur * k, 0.5f), spec.shadowX * k, spec.shadowY * k,
+                        withAlpha(spec.shadowColor, spec.shadowOpacity),
+                    )
+                    // Auto colours get a soft glow in the opposite tone, for busy pictures.
+                    contrastGlow -> setShadowLayer(textSize * 0.05f, 0f, textSize * 0.01f, glowFor(fill))
+                }
+            }
+            canvas.drawText(t.text, x, y, p)
+        }
+
+        // 3. Stroke on top.
+        if (targeted && spec.strokeWidth > 0f) {
+            val p = Paint(base).apply {
+                style = Paint.Style.STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = spec.strokeWidth * k
+                color = spec.strokeColor
+                this.alpha = a
+            }
+            canvas.drawText(t.text, x, y, p)
+        }
+    }
+
+    /** Extra room around text for strokes, glows and shadows, in pixels. */
+    private fun effectPadding(spec: ClockSpec, k: Float, textSize: Float): Float {
+        var pad = textSize * 0.12f // auto glow and font overshoot
+        if (spec.edge) pad += (spec.edgeWidth * 2f + spec.edgeGlow * 4f) * k
+        if (spec.stroke) pad += spec.strokeWidth * k
+        if (spec.shadow) pad += (abs(spec.shadowX) + abs(spec.shadowY) + spec.shadowBlur * 2f) * k
+        return pad
+    }
+
+    /** Edge skews (as a 4-corner map), stretch, skew, rotation — around the block centre. */
+    private fun transform(spec: ClockSpec, blockW: Float, blockH: Float): Matrix {
+        val m = Matrix()
+        if (spec.bottomSkew != 0f || spec.leftSkew != 0f) {
+            val hw = blockW / 2f
+            val hh = blockH / 2f
+            val bs = spec.bottomSkew * blockW
+            val ls = spec.leftSkew * blockH
+            val src = floatArrayOf(-hw, -hh, hw, -hh, hw, hh, -hw, hh)
+            val dst = floatArrayOf(-hw, -hh + ls, hw, -hh, hw + bs, hh, -hw + bs, hh + ls)
+            m.setPolyToPoly(src, 0, dst, 0, 4)
+        }
+        m.postScale(1f, spec.stretch)
+        m.postSkew(spec.skewX, spec.skewY)
+        m.postRotate(spec.rotation)
+        return m
+    }
+
+    private fun gradient(spec: ClockSpec, blockW: Float, blockH: Float, from: Int, to: Int): Shader {
+        val a = Math.toRadians(spec.gradientAngle.toDouble())
+        val dx = cos(a).toFloat()
+        val dy = sin(a).toFloat()
+        val half = max(blockW, blockH) / 2f * spec.gradientScale
+        val shift = spec.gradientOffset * half
+        return LinearGradient(
+            -dx * half + dx * shift, -dy * half + dy * shift,
+            dx * half + dx * shift, dy * half + dy * shift,
+            from, to, Shader.TileMode.CLAMP,
+        )
+    }
+
+    // --- Split-flap -----------------------------------------------------------------
+
+    private fun renderFlip(
+        width: Int, height: Int, spec: ClockSpec, digits: String, amPm: String, cal: Calendar, nowMs: Long,
+    ): ClockFrame {
+        val weekday = DateFormat.format("EEE d MMM", cal).toString().uppercase(Locale.getDefault())
         flip.update(digits, nowMs)
 
-        val scale = style.size.coerceIn(0.5f, 1.5f)
+        val scale = (spec.size / 0.16f).coerceIn(0.4f, 2f)
         val boardHeight = flip.measureHeight(width * scale)
-        // Never let the board run off the top of the screen.
-        val bottom = (height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE))
-            .coerceAtLeast(boardHeight + height * 0.03f)
+        // Centred on spec.y, never running off the top.
+        val bottom = (height * spec.y + boardHeight / 2f).coerceAtLeast(boardHeight + height * 0.03f)
         val top = (bottom - boardHeight - height * 0.01f).coerceAtLeast(0f)
         val bandBottom = (bottom + height * 0.005f).coerceAtMost(height.toFloat())
         val band = Bitmap.createBitmap(width, (bandBottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(band)
         canvas.translate(0f, -top)
-        flip.draw(canvas, width, scale, style.centerX, bottom, weekday, amPm, nowMs)
-        return ClockBand(band, top / height, band.height.toFloat() / height)
+        flip.draw(canvas, width, scale, spec.x, bottom, weekday, amPm, nowMs)
+        val result = ClockBand(band, top / height, band.height.toFloat() / height)
+        return if (spec.layering == Layering.ON_TOP) ClockFrame(null, result) else ClockFrame(result, null)
     }
 
-    private fun renderDigital(width: Int, height: Int, style: ClockStyle, backdrop: Backdrop?): ClockBand {
-        val fonts = fontCache ?: fontOptions(context).also { fontCache = it }
-        val font = fonts[style.fontIndex.coerceIn(fonts.indices)]
-        val typeface = font.load(context)
+    // --- Colour helpers -------------------------------------------------------------
 
-        val now = Date()
+    private fun frac(v: Float, size: Int) = (v / size).coerceIn(0f, 1f)
 
-        val is24h = DateFormat.is24HourFormat(context)
-        val hours = DateFormat.format(if (is24h) "HH" else "hh", now).toString()
-        val minutes = DateFormat.format("mm", now).toString()
-        val date = DateFormat.format("EEE, MMM d", now).toString().uppercase(Locale.getDefault())
+    private fun luma(c: Int) = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
 
-        // Time: tall digits, hours and minutes in their own colours, filling ~70% of the width.
-        val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = typeface
-            textScaleX = font.scaleX
-            textSize = 100f
-        }
-        val sample = hours + minutes
-        val widthAt100 = timePaint.measureText(sample)
-        val scale = style.size.coerceIn(0.5f, 1.5f)
-        timePaint.textSize = (100f * width * 0.70f * scale / widthAt100).coerceAtMost(height * 0.30f * scale)
-
-        val hoursWidth = timePaint.measureText(hours)
-        val totalWidth = timePaint.measureText(sample)
-        // Centre where the user put it, but keep the whole clock on screen.
-        val left = (width * style.centerX - totalWidth / 2f).coerceIn(0f, (width - totalWidth).coerceAtLeast(0f))
-        val middle = left + totalWidth / 2f
-        val timeBaseline = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
-        val ascent = -timePaint.fontMetrics.ascent
-        val dateSize = width * 0.065f * scale
-        val dateBaseline = timeBaseline - ascent * 0.92f - dateSize * 0.4f
-
-        // Only the strip from the top of the date to the bottom of the digits.
-        val top = (dateBaseline - dateSize * 1.2f).coerceAtLeast(0f)
-        val bottom = (timeBaseline + timePaint.fontMetrics.descent).coerceAtMost(height.toFloat())
-        // Auto colours: look at the picture right behind this strip, every time it's drawn.
-        val bright = backdrop?.luminance(top / height, bottom / height)?.takeIf { it >= 0f }?.let { it > BRIGHT }
-            ?: style.brightBackground
-        val colors = resolveColors(style, bright)
-
-        val bitmap = Bitmap.createBitmap(width, (bottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.translate(0f, -top)
-
-        timePaint.color = colors.hours
-        addContrastShadow(timePaint)
-        canvas.drawText(hours, left, timeBaseline, timePaint)
-        timePaint.color = colors.minutes
-        addContrastShadow(timePaint)
-        canvas.drawText(minutes, left + hoursWidth, timeBaseline, timePaint)
-
-        // Date: centred above the time.
-        val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = typeface
-            textSize = dateSize
-            color = colors.date
-            textAlign = Paint.Align.CENTER
-            letterSpacing = 0.05f
-        }
-        addContrastShadow(datePaint)
-        canvas.drawText(date, middle, dateBaseline, datePaint)
-
-        return ClockBand(bitmap, top / height, bitmap.height.toFloat() / height)
-    }
-
-    private fun resolveColors(style: ClockStyle, bright: Boolean): ColorOption {
-        val index = style.colorIndex.coerceIn(COLORS.indices)
-        if (index != AUTO) return COLORS[index]
-        return if (bright) AUTO_ON_BRIGHT else AUTO_ON_DARK
-    }
-
-    /**
-     * A soft glow in the opposite tone (dark behind light text, light behind dark
-     * text), so the text stays readable where the picture is busy or mixed.
-     */
-    private fun addContrastShadow(paint: Paint) {
-        val c = paint.color
-        val light = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) > 140
-        val glow = if (light) Color.argb(150, 0, 0, 0) else Color.argb(130, 255, 255, 255)
-        paint.setShadowLayer(paint.textSize * 0.06f, 0f, paint.textSize * 0.01f, glow)
-    }
-
-    companion object {
-        const val MIN_BASELINE = 0.22f
-        const val MAX_BASELINE = 0.70f
-        /** Mean luminance above which the backdrop counts as bright. */
-        private const val BRIGHT = 0.58f
-        private const val AUTO = 0
-
-        private val AUTO_ON_DARK = ColorOption("", 0xFFFFB347.toInt(), Color.WHITE, Color.WHITE)
-        private val AUTO_ON_BRIGHT = ColorOption("", 0xFF0B8048.toInt(), 0xFF141414.toInt(), 0xFF141414.toInt())
-
-        val COLORS = listOf(
-            ColorOption("Auto colours", 0, 0, 0), // resolved per picture
-            ColorOption("White", Color.WHITE, Color.WHITE, Color.WHITE),
-            ColorOption("Black", Color.BLACK, Color.BLACK, Color.BLACK),
-            ColorOption("Green + black", 0xFF0B8048.toInt(), Color.BLACK, Color.BLACK),
-            ColorOption("Amber + white", 0xFFFFB347.toInt(), Color.WHITE, Color.WHITE),
-            ColorOption("Sky + white", 0xFF7FC8FF.toInt(), Color.WHITE, 0xFFDDEEFF.toInt()),
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        val u = t.coerceIn(0f, 1f)
+        return Color.rgb(
+            (Color.red(a) * (1 - u) + Color.red(b) * u).toInt(),
+            (Color.green(a) * (1 - u) + Color.green(b) * u).toInt(),
+            (Color.blue(a) * (1 - u) + Color.blue(b) * u).toInt(),
         )
+    }
 
-        private val BUILT_IN = listOf(
-            FontOption("Condensed", { Typeface.create("sans-serif-condensed", Typeface.BOLD) }, 0.80f),
-            FontOption("Black", { Typeface.create("sans-serif-black", Typeface.NORMAL) }, 0.85f),
-            FontOption("Thin", { Typeface.create("sans-serif-thin", Typeface.NORMAL) }, 0.90f),
-            FontOption("Serif", { Typeface.create(Typeface.SERIF, Typeface.BOLD) }, 0.85f),
-            FontOption("Mono", { Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }, 0.75f),
-        )
+    /** Brighten (>1) or darken (<1) a colour. */
+    private fun scale(c: Int, f: Float) = Color.rgb(
+        (Color.red(c) * f).toInt().coerceIn(0, 255),
+        (Color.green(c) * f).toInt().coerceIn(0, 255),
+        (Color.blue(c) * f).toInt().coerceIn(0, 255),
+    )
 
-        /** Built-in fonts, then any font files dropped into assets/fonts/. */
-        fun fontOptions(context: Context): List<FontOption> {
-            val custom = (context.assets.list("fonts") ?: emptyArray())
-                .filter { it.endsWith(".ttf", true) || it.endsWith(".otf", true) }
-                .sorted()
-                .map { file ->
-                    FontOption(
-                        file.substringBeforeLast('.'),
-                        { ctx -> Typeface.createFromAsset(ctx.assets, "fonts/$file") },
-                        1.0f,
-                    )
-                }
-            return BUILT_IN + custom
-        }
+    private fun withAlpha(c: Int, a: Float) =
+        Color.argb((a * 255).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+
+    private fun glowFor(text: Int) =
+        if (luma(text) > 140f) Color.argb(150, 0, 0, 0) else Color.argb(130, 255, 255, 255)
+
+    private companion object {
+        /** Mean luminance (0..255) above which the picture counts as bright. */
+        const val BRIGHT = 150f
+        val DARK_TEXT = Color.rgb(20, 20, 20)
     }
 }

@@ -83,10 +83,10 @@ class MainActivity : Activity() {
         bindSeekBar(R.id.clockX, { settings.clockX }) { settings.clockX = it }
         bindSeekBar(R.id.clockSize, { settings.clockSize }) { settings.clockSize = it }
         val fontSpinner = bindSpinner(
-            R.id.clockFont, ClockOverlay.fontOptions(this).map { "Font: ${it.label}" }, { settings.clockFont },
+            R.id.clockFont, FontCatalog.all(this).map { "Font: ${it.label}" }, { settings.clockFont },
         ) { settings.clockFont = it }
         val colorSpinner = bindSpinner(
-            R.id.clockColor, ClockOverlay.COLORS.map { it.label }, { settings.clockColor },
+            R.id.clockColor, listOf("Auto colours", "White", "Black", "Green + black", "Amber + white", "Sky + white"), { settings.clockColor },
         ) { settings.clockColor = it }
         bindSpinner(
             R.id.clockType, listOf("Style: Digital", "Style: Split-flap"), { settings.clockType },

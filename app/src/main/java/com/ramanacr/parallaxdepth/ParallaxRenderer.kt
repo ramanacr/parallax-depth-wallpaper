@@ -98,10 +98,9 @@ class ParallaxRenderer(
         if (abs(tilt.tiltX - smoothX) > SETTLE || abs(tilt.tiltY - smoothY) > SETTLE) return true
         if (abs(pageOffset - smoothPage) > SETTLE) return true
         if (revealStartMs != 0L) return true
-        val style = clockStyle
-        if (style.visible && clockAllowed()) {
+        if (clockShown()) {
             val nowMs = System.currentTimeMillis()
-            if (nowMs / 60_000L != clockDrawnMinute || clockStyleVersion != clockDrawnVersion) return true
+            if (nowMs / clock.tickMs(clockSpec) != clockDrawnKey || clockStyleVersion != clockDrawnVersion) return true
             if (clockWasAnimating || clock.isAnimating(nowMs)) return true
         }
         return false
@@ -128,14 +127,23 @@ class ParallaxRenderer(
         if (force || layers != (pendingLayers ?: currentLayers)) pendingLayers = layers
     }
 
-    // Clock style, written from the UI thread; the version tells the GL thread to redraw it.
-    @Volatile private var clockStyle = ClockStyle()
+    // Clock settings, written from the UI thread; the version tells the GL thread to redraw it.
+    @Volatile private var clockSpec = ClockSpec()
+    @Volatile private var timeOptions = TimeOptions()
     @Volatile private var clockStyleVersion = 0
 
-    fun setClockStyle(style: ClockStyle) {
-        if (style == clockStyle) return
-        clockStyle = style
+    fun setClock(spec: ClockSpec, time: TimeOptions) {
+        if (spec == clockSpec && time == timeOptions) return
+        clockSpec = spec
+        timeOptions = time
         clockStyleVersion++
+    }
+
+    /** Anything of the clock or date to show here (and the lock screen allows it). */
+    private fun clockShown(): Boolean {
+        val s = clockSpec
+        val any = s.visible || (s.kind == ClockKind.DIGITAL && s.dateVisible)
+        return any && clockAllowed()
     }
 
     private class LayerGl(
@@ -143,41 +151,48 @@ class ParallaxRenderer(
         val texture: Int,
         val aspect: Float,
         val depthTexture: Int = 0,
-        val luma: LumaGrid? = null,
+        val colors: ColorGrid? = null,
     )
 
-    /** A coarse brightness map of a layer, for picking clock colours. */
-    private class LumaGrid(val w: Int, val h: Int, val values: FloatArray, val aspect: Float)
+    /** A coarse colour map of a layer, for picking clock colours and effects. */
+    private class ColorGrid(val w: Int, val h: Int, val values: IntArray, val aspect: Float)
 
-    /** Brightness map of the farthest layer: what sits behind the clock. */
-    @Volatile private var backLuma: LumaGrid? = null
+    /** Colour map of the farthest layer: what sits behind the clock. */
+    @Volatile private var backColors: ColorGrid? = null
 
     /**
-     * Mean luminance (0..1) of the backdrop in a screen strip, following the same
-     * cover-fit as drawing, over the middle of the width where the clock is.
+     * Average colour of the backdrop behind a screen rectangle (fractions),
+     * following the same cover-fit as drawing.
      */
-    private val backdrop = ClockOverlay.Backdrop { top, bottom ->
-        val g = backLuma ?: return@Backdrop -1f
+    private val backdrop = ClockOverlay.Backdrop { left, top, right, bottom ->
+        val g = backColors ?: return@Backdrop null
         var sx = 1f
         var sy = 1f
         if (g.aspect > screenAspect) sx = g.aspect / screenAspect else sy = screenAspect / g.aspect
         fun u(x: Float) = (0.5f + (x - 0.5f) / sx).coerceIn(0f, 1f)
         fun v(y: Float) = (0.5f + (y - 0.5f) / sy).coerceIn(0f, 1f)
-        val x0 = (u(0.15f) * (g.w - 1)).toInt()
-        val x1 = (u(0.85f) * (g.w - 1)).toInt()
+        val x0 = (u(left) * (g.w - 1)).toInt()
+        val x1 = (u(right) * (g.w - 1)).toInt().coerceAtLeast(x0)
         val y0 = (v(top) * (g.h - 1)).toInt()
         val y1 = (v(bottom) * (g.h - 1)).toInt().coerceAtLeast(y0)
-        var sum = 0f
+        var r = 0L
+        var gr = 0L
+        var b = 0L
         var n = 0
-        for (y in y0..y1) for (x in x0..x1) { sum += g.values[y * g.w + x]; n++ }
-        if (n == 0) -1f else sum / n
+        for (y in y0..y1) for (x in x0..x1) {
+            val c = g.values[y * g.w + x]
+            r += (c shr 16) and 0xFF; gr += (c shr 8) and 0xFF; b += c and 0xFF; n++
+        }
+        if (n == 0) null else (0xFF shl 24) or ((r / n).toInt() shl 16) or ((gr / n).toInt() shl 8) or (b / n).toInt()
     }
 
     private var imageLayers = emptyList<LayerGl>() // sorted far to near
-    private var clockTexture = 0
-    private var clockTop = 0f     // strip position, fractions of screen height
-    private var clockHeight = 0f
-    private var clockDrawnMinute = -1L
+
+    /** One clock strip on the GPU: behind or in front of the subject. */
+    private class ClockTex(var texture: Int = 0, var top: Float = 0f, var height: Float = 0f, var present: Boolean = false)
+    private val clockBack = ClockTex()
+    private val clockFront = ClockTex()
+    private var clockDrawnKey = -1L
     private var clockDrawnVersion = -1
     private var clockWasAnimating = false
 
@@ -230,9 +245,12 @@ class ParallaxRenderer(
         pendingLayers?.let { currentLayers = it }
         pendingLayers = null
         imageLayers = loadLayers(currentLayers)
-        backLuma = imageLayers.firstOrNull()?.luma
-        clockTexture = newTexture()
-        clockDrawnMinute = -1L
+        backColors = imageLayers.firstOrNull()?.colors
+        clockBack.texture = newTexture()
+        clockFront.texture = newTexture()
+        clockBack.present = false
+        clockFront.present = false
+        clockDrawnKey = -1L
 
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -246,7 +264,7 @@ class ParallaxRenderer(
         surfaceWidth = width
         surfaceHeight = height
         screenAspect = width.toFloat() / max(height, 1)
-        clockDrawnMinute = -1L // size changed: redraw the clock
+        clockDrawnKey = -1L // size changed: redraw the clock
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -269,19 +287,19 @@ class ParallaxRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTex, 0)
 
-        val style = clockStyle
-        // On top of everything, or tucked behind the layers nearer than CLOCK_DEPTH.
-        val clockSlot = if (style.onTop) Float.MAX_VALUE else CLOCK_DEPTH
-        var clockDone = !(style.visible && clockAllowed() && clockDrawnMinute >= 0)
-
+        // Back strip tucks behind layers nearer than CLOCK_DEPTH (the subject);
+        // front strip goes over everything.
+        val shown = clockShown() && clockDrawnKey >= 0
+        var backDone = !(shown && clockBack.present)
         for (l in imageLayers) {
-            if (!clockDone && l.depth > clockSlot) {
-                drawClock()
-                clockDone = true
+            if (!backDone && l.depth > CLOCK_DEPTH) {
+                drawClock(clockBack)
+                backDone = true
             }
             if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.depth)
         }
-        if (!clockDone) drawClock()
+        if (!backDone) drawClock(clockBack)
+        if (shown && clockFront.present) drawClock(clockFront)
     }
 
     /**
@@ -322,18 +340,18 @@ class ParallaxRenderer(
         GLES20.glUseProgram(program)
     }
 
-    /** The clock strip: full width, [clockTop]..+[clockHeight], moving with the clock's depth. */
-    private fun drawClock() {
+    /** A clock strip: full width, top..top+height, moving with the clock's depth. */
+    private fun drawClock(strip: ClockTex) {
         val parallax = CLOCK_DEPTH - FOCUS_DEPTH
         val zoom = (1f + abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)) * globalZoom
         val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
         val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
         val oy = smoothY * parallax * MAX_SHIFT * intensity
-        val centreY = 1f - 2f * (clockTop + clockHeight / 2f) // clip space, +1 = top
+        val centreY = 1f - 2f * (strip.top + strip.height / 2f) // clip space, +1 = top
 
-        GLES20.glUniform2f(uScale, zoom, clockHeight * zoom)
+        GLES20.glUniform2f(uScale, zoom, strip.height * zoom)
         GLES20.glUniform2f(uOffset, ox, centreY * zoom + oy)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, clockTexture)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, strip.texture)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
@@ -369,7 +387,7 @@ class ParallaxRenderer(
         pendingLayers = null
         val old = imageLayers
         imageLayers = loadLayers(next)
-        backLuma = imageLayers.firstOrNull()?.luma
+        backColors = imageLayers.firstOrNull()?.colors
         currentLayers = next
         clockDrawnVersion = -1 // new picture: re-pick the clock colours
         val ids = old.flatMap { listOf(it.texture, it.depthTexture) }.filter { it != 0 }
@@ -395,34 +413,44 @@ class ParallaxRenderer(
         smoothPage += (pageOffset - smoothPage) * a
     }
 
-    /** Redraws the clock when the minute or style changes, and every frame while cards flip. */
+    /**
+     * Redraws the clock when its tick (minute, or second for formats with
+     * seconds) or its settings change, and every frame while cards flip.
+     */
     private fun updateClockIfNeeded() {
-        val style = clockStyle
-        if (!style.visible || !clockAllowed() || surfaceWidth == 0 || clockTexture == 0) return
+        if (!clockShown() || surfaceWidth == 0 || clockBack.texture == 0) return
+        val spec = clockSpec
         val nowMs = System.currentTimeMillis()
-        val minute = nowMs / 60_000L
+        val key = nowMs / clock.tickMs(spec)
         val version = clockStyleVersion
         val animating = clock.isAnimating(nowMs)
         // One more draw after the last flip frame, so the cards settle exactly.
         val settling = clockWasAnimating && !animating
         clockWasAnimating = animating
-        if (minute == clockDrawnMinute && version == clockDrawnVersion && !animating && !settling) return
+        if (key == clockDrawnKey && version == clockDrawnVersion && !animating && !settling) return
 
         // Draw at most ~1080 px wide; it is scaled to the screen anyway.
         val scale = minOf(1f, CLOCK_MAX_WIDTH.toFloat() / surfaceWidth)
         val w = (surfaceWidth * scale).toInt().coerceAtLeast(1)
         val h = (surfaceHeight * scale).toInt().coerceAtLeast(1)
-        val band = clock.render(w, h, style, nowMs, backdrop.takeIf { backLuma != null })
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, clockTexture)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, band.bitmap, 0)
-        clockTop = band.top
-        clockHeight = band.height
-        band.bitmap.recycle()
+        val frame = clock.render(w, h, spec, timeOptions, nowMs, backdrop.takeIf { backColors != null })
+        upload(clockBack, frame.back)
+        upload(clockFront, frame.front)
         // A new minute starts the flip: keep redrawing from the next frame.
         clockWasAnimating = clock.isAnimating(nowMs)
 
-        clockDrawnMinute = minute
+        clockDrawnKey = key
         clockDrawnVersion = version
+    }
+
+    private fun upload(strip: ClockTex, band: ClockBand?) {
+        strip.present = band != null
+        if (band == null) return
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, strip.texture)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, band.bitmap, 0)
+        strip.top = band.top
+        strip.height = band.height
+        band.bitmap.recycle()
     }
 
     private fun newTexture(): Int {
@@ -441,7 +469,7 @@ class ParallaxRenderer(
         val texture = newTexture()
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         val aspect = bitmap.width.toFloat() / bitmap.height
-        val luma = lumaGrid(bitmap)
+        val colors = colorGrid(bitmap)
         bitmap.recycle()
 
         var depthTexture = 0
@@ -452,21 +480,17 @@ class ParallaxRenderer(
                 map.recycle()
             }
         }
-        return LayerGl(layer.depth, texture, aspect, depthTexture, luma)
+        return LayerGl(layer.depth, texture, aspect, depthTexture, colors)
     }
 
-    private fun lumaGrid(bmp: Bitmap): LumaGrid {
+    private fun colorGrid(bmp: Bitmap): ColorGrid {
         val w = 24
         val h = 48
         val small = Bitmap.createScaledBitmap(bmp, w, h, true)
         val px = IntArray(w * h)
         small.getPixels(px, 0, w, 0, 0, w, h)
         if (small !== bmp) small.recycle()
-        val values = FloatArray(w * h) { i ->
-            val c = px[i]
-            (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
-        }
-        return LumaGrid(w, h, values, bmp.width.toFloat() / bmp.height)
+        return ColorGrid(w, h, px, bmp.width.toFloat() / bmp.height)
     }
 
     private fun decode(path: String, isFile: Boolean, maxSide: Int): Bitmap? = try {
