@@ -30,6 +30,15 @@ android {
     }
 
     signingConfigs {
+        // A fixed key for test (debug) builds, so each new build installs over the last one
+        // and keeps your scenes. It is only for testing and is not secret; Play builds use
+        // the upload key below.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (releaseStoreFile != null) {
             create("release") {
                 storeFile = file(releaseStoreFile)
@@ -42,6 +51,7 @@ android {
 
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("debug")
             // GitHub builds show the sponsor link; the Play build doesn't (Play payments policy).
             buildConfigField("boolean", "SHOW_SPONSOR", "true")
         }
