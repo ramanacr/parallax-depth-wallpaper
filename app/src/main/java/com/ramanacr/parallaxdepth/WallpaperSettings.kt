@@ -54,6 +54,11 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getInt(KEY_CLOCK_POSITION, baselineToPosition(0.40f))
         set(value) = prefs.edit().putInt(KEY_CLOCK_POSITION, value.coerceIn(0, 100)).apply()
 
+    /** 0..100: clock left–right position, 50 = centred. */
+    var clockX: Int
+        get() = prefs.getInt(KEY_CLOCK_X, 50)
+        set(value) = prefs.edit().putInt(KEY_CLOCK_X, value.coerceIn(0, 100)).apply()
+
     /** 0..100: clock size, 50 = normal. */
     var clockSize: Int
         get() = prefs.getInt(KEY_CLOCK_SIZE, 50)
@@ -103,6 +108,7 @@ class WallpaperSettings(context: Context) {
     fun useNewScene(scene: SceneBuilder.Scene) {
         sceneFile(scene.id).edit()
             .putInt(KEY_CLOCK_POSITION, baselineToPosition(scene.clockBaseline))
+            .putInt(KEY_CLOCK_X, 50)
             .putBoolean(KEY_BRIGHT, scene.brightBehindClock)
             .putBoolean(KEY_SUBJECT_IN_FRONT, scene.hasSubject)
             // Keep the look the user already chose for the clock.
@@ -165,6 +171,7 @@ class WallpaperSettings(context: Context) {
         brightBackground = brightBackground,
         splitFlap = clockType == 1,
         size = 0.6f + 0.8f * clockSize / 100f,
+        centerX = clockX / 100f,
     )
 
     /** Pushes the current values into a renderer. */
@@ -199,6 +206,7 @@ class WallpaperSettings(context: Context) {
         const val KEY_CLOCK_COLOR = "clock_color"
         const val KEY_CLOCK_POSITION = "clock_position"
         const val KEY_CLOCK_SIZE = "clock_size"
+        const val KEY_CLOCK_X = "clock_x"
         const val KEY_BRIGHT = "bright_background"
         const val KEY_USE_3D = "use_3d_depth"
         const val KEY_CLOCK_WHERE = "clock_where"
@@ -215,7 +223,7 @@ class WallpaperSettings(context: Context) {
 
         private val PER_SCENE_KEYS = listOf(
             KEY_INTENSITY, KEY_SHOW_CLOCK, KEY_SUBJECT_IN_FRONT, KEY_CLOCK_TYPE, KEY_CLOCK_FONT,
-            KEY_CLOCK_COLOR, KEY_CLOCK_POSITION, KEY_CLOCK_SIZE, KEY_BRIGHT,
+            KEY_CLOCK_COLOR, KEY_CLOCK_POSITION, KEY_CLOCK_X, KEY_CLOCK_SIZE, KEY_BRIGHT,
         )
 
         /** Picture-specific values that fall back to defaults when a scene has none saved. */

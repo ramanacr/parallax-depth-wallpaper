@@ -80,6 +80,7 @@ class MainActivity : Activity() {
         refreshers += { clockOptions.visibility = if (settings.showClock) View.VISIBLE else View.GONE }
         bindSwitch(R.id.subjectInFront, { settings.subjectInFront }) { settings.subjectInFront = it }
         bindSeekBar(R.id.clockPosition, { settings.clockPosition }) { settings.clockPosition = it }
+        bindSeekBar(R.id.clockX, { settings.clockX }) { settings.clockX = it }
         bindSeekBar(R.id.clockSize, { settings.clockSize }) { settings.clockSize = it }
         val fontSpinner = bindSpinner(
             R.id.clockFont, ClockOverlay.fontOptions(this).map { "Font: ${it.label}" }, { settings.clockFont },
@@ -214,13 +215,14 @@ class MainActivity : Activity() {
 
     // --- Control helpers -------------------------------------------------------------
 
-    /** Dragging up and down on the preview moves the clock. */
+    /** Dragging on the preview moves the clock, up–down and left–right. */
     @SuppressLint("ClickableViewAccessibility")
     private fun enableClockDrag() {
         preview.setOnTouchListener { view, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
                 val baseline = event.y / view.height.coerceAtLeast(1)
                 settings.clockPosition = WallpaperSettings.baselineToPosition(baseline)
+                settings.clockX = (event.x / view.width.coerceAtLeast(1) * 100f).toInt()
                 changed()
             }
             true

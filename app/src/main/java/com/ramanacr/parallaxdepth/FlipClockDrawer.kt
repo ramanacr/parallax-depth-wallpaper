@@ -70,14 +70,16 @@ class FlipClockDrawer {
      * Draws the clock with the bottom of the board at [bottom].
      * [weekday] and [amPm] are drawn in airport yellow; [amPm] may be empty.
      */
-    fun draw(canvas: Canvas, canvasWidth: Int, scale: Float, bottom: Float, weekday: String, amPm: String, nowMs: Long) {
+    fun draw(canvas: Canvas, canvasWidth: Int, scale: Float, centerX: Float, bottom: Float, weekday: String, amPm: String, nowMs: Long) {
         val width = canvasWidth * scale // layout unit: the clock's own width
         val (cardW, cardH) = cardSize(width)
         val gap = width * CARD_GAP
         val pairGap = width * PAIR_GAP
         val pad = width * BOARD_PAD
         val rowWidth = cardW * 4 + gap * 2 + pairGap
-        val left = (canvasWidth - rowWidth) / 2f
+        // Centred at centerX, kept fully on screen (board padding included).
+        val left = (canvasWidth * centerX - rowWidth / 2f)
+            .coerceIn(pad, (canvasWidth - rowWidth - pad).coerceAtLeast(pad))
         val cardTop = bottom - pad - cardH
 
         // Board, with a header row for the date: everything sits on near-black,

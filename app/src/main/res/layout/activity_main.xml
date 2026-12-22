@@ -124,6 +124,16 @@
 
                 <TextView
                     style="@style/Label"
+                    android:text="@string/clock_x" />
+
+                <SeekBar
+                    android:id="@+id/clockX"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:max="100" />
+
+                <TextView
+                    style="@style/Label"
                     android:text="@string/clock_size" />
 
                 <SeekBar

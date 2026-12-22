@@ -13,11 +13,12 @@
     <string name="show_clock">Show date and time</string>
     <string name="subject_in_front">Subject in front of clock</string>
     <string name="clock_style">Clock style</string>
-    <string name="clock_position">Clock position</string>
+    <string name="clock_position">Clock position (up–down)</string>
+    <string name="clock_x">Clock position (left–right)</string>
     <string name="clock_size">Clock size</string>
     <string name="clock_font">Clock font</string>
     <string name="clock_color">Clock colours</string>
-    <string name="drag_hint">Tip: drag on the preview to move the clock. Clock settings are saved for each picture.</string>
+    <string name="drag_hint">Tip: drag on the preview to move the clock anywhere. Clock settings are saved for each picture.</string>
 
     <string name="section_lock_battery">Lock screen and battery</string>
     <string name="clock_where">Where the clock shows</string>

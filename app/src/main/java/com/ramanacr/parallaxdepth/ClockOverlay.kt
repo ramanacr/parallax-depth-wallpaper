@@ -26,6 +26,8 @@ data class ClockStyle(
     val splitFlap: Boolean = false,
     /** 1 = normal size; 0.6..1.4. */
     val size: Float = 1f,
+    /** Horizontal centre of the clock, as a fraction of the screen width (0.5 = centred). */
+    val centerX: Float = 0.5f,
 )
 
 /** A horizontal strip of the screen holding the clock; [top] and [height] are fractions of the screen height. */
@@ -80,7 +82,7 @@ class ClockOverlay(private val context: Context) {
         val band = Bitmap.createBitmap(width, (bandBottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(band)
         canvas.translate(0f, -top)
-        flip.draw(canvas, width, scale, bottom, weekday, amPm, nowMs)
+        flip.draw(canvas, width, scale, style.centerX, bottom, weekday, amPm, nowMs)
         return ClockBand(band, top / height, band.height.toFloat() / height)
     }
 
@@ -109,7 +111,9 @@ class ClockOverlay(private val context: Context) {
 
         val hoursWidth = timePaint.measureText(hours)
         val totalWidth = timePaint.measureText(sample)
-        val left = (width - totalWidth) / 2f
+        // Centre where the user put it, but keep the whole clock on screen.
+        val left = (width * style.centerX - totalWidth / 2f).coerceIn(0f, (width - totalWidth).coerceAtLeast(0f))
+        val middle = left + totalWidth / 2f
         val timeBaseline = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
         val ascent = -timePaint.fontMetrics.ascent
         val dateSize = width * 0.065f * scale
@@ -143,7 +147,7 @@ class ClockOverlay(private val context: Context) {
             letterSpacing = 0.05f
         }
         addContrastShadow(datePaint)
-        canvas.drawText(date, width / 2f, dateBaseline, datePaint)
+        canvas.drawText(date, middle, dateBaseline, datePaint)
 
         return ClockBand(bitmap, top / height, bitmap.height.toFloat() / height)
     }
