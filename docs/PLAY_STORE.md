@@ -22,6 +22,9 @@ Everything needed to publish **Parallax Depth** (`com.ramanacr.parallaxdepth`). 
 > ✦ Lock-screen aware: show the clock on the home screen, the lock screen or both, with a gentle zoom when you unlock.
 > ✦ Easy on the battery: nothing is drawn while your phone is still, and it drops to 30 fps on battery saver.
 >
+> ✦ Studio: 8 time formats, hours or minutes in front of the subject, 18 fonts, gradients, atmospheric depth, edge strokes that take their colour from the photo, shadows, outlines and transforms. The date can be styled and placed on its own.
+> ✦ Auto wallpaper: move through your favourite scenes on a timer or every time you unlock.
+>
 > Private by design: your photos are processed on your phone and are never uploaded. No account, no ads.
 
 **Category:** Personalization · **Tags:** live wallpaper, 3D wallpaper, depth effect
@@ -75,7 +78,11 @@ Draft answers. You are responsible for the final answers; check them against [ML
 3. In Play Console, create the app, enrol in **Play App Signing**, and upload `app-release.aab` to **Internal testing** first.
 4. If your Play Console account is a **personal account created after 13 November 2023**, you must first run a **closed test with at least 12 testers opted in for 14 days in a row** before you can apply for production access. Organization accounts and older personal accounts skip this. The app can go to that closed test straight after internal testing.
 
-## 6. Pre-launch checklist
+## 6. Sponsor link
+
+The in-app "Sponsor development" link appears only in GitHub (debug) builds (`BuildConfig.SHOW_SPONSOR`). Google Play's Payments policy limits in-app links to payment methods outside Play billing, so the Play build leaves it out. The GitHub repo shows a Sponsor button through `.github/FUNDING.yml`.
+
+## 7. Pre-launch checklist
 
 - [ ] Install the internal-testing build from Play on a real phone.
 - [ ] Choose photo → subject found → clock behind subject (first run may wait for the Play services model).

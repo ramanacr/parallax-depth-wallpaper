@@ -115,6 +115,9 @@ class WallpaperSettings(context: Context) {
      */
     fun maybeAutoRotate(nowMs: Long, unlock: Boolean): Boolean {
         if (!autoWallpaper) return false
+        // Home and lock screen can each run a copy of the wallpaper, and both hear the
+        // same unlock: ignore a second request within a few seconds of a change.
+        if (nowMs - autoLastChange < AutoWallpaper.DEBOUNCE_MS) return false
         if (!AutoWallpaper.isDue(autoInterval, autoLastChange, nowMs, unlock)) return false
         prefs.edit().putLong(KEY_AUTO_LAST, nowMs).apply()
         val next = AutoWallpaper.next(liveFavourites(), currentScene) ?: return false
@@ -270,6 +273,9 @@ class WallpaperSettings(context: Context) {
 
 /** Pure rules for auto wallpaper, kept apart so they can be unit-tested. */
 object AutoWallpaper {
+
+    /** Two wallpaper copies (home and lock) report the same unlock; changes closer than this are one. */
+    const val DEBOUNCE_MS = 5_000L
 
     /** Interval choices in minutes; 0 = every unlock. */
     val INTERVALS = listOf(0, 15, 60, 180, 360, 720, 1440)

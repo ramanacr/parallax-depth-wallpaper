@@ -1,6 +1,6 @@
 # Studio rebuild: analysis and spec
 
-_22 Dec 2026 · status: approved for implementation_
+_22 Dec 2026 · status: implemented (phases A–F), awaiting on-device checks_
 
 This document records a review of a competitor depth-wallpaper app (9 screenshots from the owner) against Parallax Depth 1.0.0. It sets out what we will build, how, in what order, and how we'll know each part works.
 

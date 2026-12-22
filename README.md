@@ -2,6 +2,23 @@
 
 An Android live wallpaper that gives pictures a 3D depth effect. The image is split into layers, and each layer shifts by a different amount as you tilt the phone.
 
+## Studio (2.0)
+
+A full editor for the clock and date, saved per scene:
+
+- **Basics:** time size and position, and 3D depth intensity. You can also drag the time or the date on the preview.
+- **Typography:** digital or split-flap clock; 8 formats (HHMM, HH:MM, HH.MM, HH MM, HH/MM, HH:MM:SS, HH/MM/SS, stacked); **depth layering** (standard, hours forward, minutes forward, all in front); a font browser with 18 open-licensed fonts; letter spacing; font and secondary colours; gradient (angle, scale, offset).
+- **Effects:** opacity; atmospheric depth (tints the time with the picture); an adaptive edge stroke (outline coloured from the picture); shadow; stroke (all, HH only or MM only; fill and stroke, or stroke only).
+- **Transform:** rotation, stretch, horizontal and vertical skew, bottom and left edge skew.
+- **Date:** shown or hidden, with its own size, position, rotation, format (6 styles), font, colour and caps.
+- **App:** Library (scenes and favourites), New (photo to scene), Studio, Settings (clock, animation, auto wallpaper, app and permissions, support), full-screen preview, and reset.
+
+See [docs/STUDIO_SPEC.md](docs/STUDIO_SPEC.md) for the design.
+
+## Support the project
+
+If you enjoy Parallax Depth, you can [sponsor its development on GitHub](https://github.com/sponsors/ramanacr).
+
 ## Features
 
 - `ParallaxWallpaperService`: a live wallpaper engine drawing with OpenGL ES 2.0. Rendering and the sensor stop whenever the wallpaper is hidden.
