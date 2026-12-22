@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // Release signing comes from keystore.properties (local, git-ignored) or, in CI,
@@ -57,6 +58,15 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        compose = true
+    }
+
+    testOptions {
+        // Framework classes used in plain JVM tests return defaults instead of throwing.
+        unitTests.isReturnDefaultValues = true
+    }
+
     // Layer images are already compressed PNGs.
     androidResources {
         noCompress += "png"
@@ -68,4 +78,17 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     // On-device depth maps (MiDaS v2.1 small; the model is downloaded on first use).
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    // UI: Jetpack Compose (Material 3).
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+
+    // Unit tests on the JVM. org.json's Android stub doesn't work there, so use the real one.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

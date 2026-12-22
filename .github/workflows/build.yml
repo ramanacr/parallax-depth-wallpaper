@@ -32,12 +32,24 @@ jobs:
             echo "No signing secrets: the release AAB will be unsigned."
           fi
 
-      - name: Build debug APK and release bundle
+      - name: Build, test and bundle
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug bundleRelease --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug testDebugUnitTest bundleRelease --stacktrace 2>&1 | tee build.log
+
+      # Turn compiler errors and failed tests into annotations, which are
+      # readable through the public API without opening the logs.
+      - name: Report errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|FAILED|What went wrong|Exception|expected:" build.log \
+            | grep -v "^\s*at " | head -40 \
+            | while IFS= read -r line; do echo "::error::${line:0:900}"; done
+          grep -A6 "What went wrong" build.log | head -30 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
 
       - uses: actions/upload-artifact@v4
         with:
