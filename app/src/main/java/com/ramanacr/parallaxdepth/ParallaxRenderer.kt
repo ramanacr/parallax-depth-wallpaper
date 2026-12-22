@@ -137,7 +137,40 @@ class ParallaxRenderer(
         clockStyleVersion++
     }
 
-    private class LayerGl(val depth: Float, val texture: Int, val aspect: Float, val depthTexture: Int = 0)
+    private class LayerGl(
+        val depth: Float,
+        val texture: Int,
+        val aspect: Float,
+        val depthTexture: Int = 0,
+        val luma: LumaGrid? = null,
+    )
+
+    /** A coarse brightness map of a layer, for picking clock colours. */
+    private class LumaGrid(val w: Int, val h: Int, val values: FloatArray, val aspect: Float)
+
+    /** Brightness map of the farthest layer: what sits behind the clock. */
+    @Volatile private var backLuma: LumaGrid? = null
+
+    /**
+     * Mean luminance (0..1) of the backdrop in a screen strip, following the same
+     * cover-fit as drawing, over the middle of the width where the clock is.
+     */
+    private val backdrop = ClockOverlay.Backdrop { top, bottom ->
+        val g = backLuma ?: return@Backdrop -1f
+        var sx = 1f
+        var sy = 1f
+        if (g.aspect > screenAspect) sx = g.aspect / screenAspect else sy = screenAspect / g.aspect
+        fun u(x: Float) = (0.5f + (x - 0.5f) / sx).coerceIn(0f, 1f)
+        fun v(y: Float) = (0.5f + (y - 0.5f) / sy).coerceIn(0f, 1f)
+        val x0 = (u(0.15f) * (g.w - 1)).toInt()
+        val x1 = (u(0.85f) * (g.w - 1)).toInt()
+        val y0 = (v(top) * (g.h - 1)).toInt()
+        val y1 = (v(bottom) * (g.h - 1)).toInt().coerceAtLeast(y0)
+        var sum = 0f
+        var n = 0
+        for (y in y0..y1) for (x in x0..x1) { sum += g.values[y * g.w + x]; n++ }
+        if (n == 0) -1f else sum / n
+    }
 
     private var imageLayers = emptyList<LayerGl>() // sorted far to near
     private var clockTexture = 0
@@ -196,6 +229,7 @@ class ParallaxRenderer(
         pendingLayers?.let { currentLayers = it }
         pendingLayers = null
         imageLayers = loadLayers(currentLayers)
+        backLuma = imageLayers.firstOrNull()?.luma
         clockTexture = newTexture()
         clockDrawnMinute = -1L
 
@@ -334,7 +368,9 @@ class ParallaxRenderer(
         pendingLayers = null
         val old = imageLayers
         imageLayers = loadLayers(next)
+        backLuma = imageLayers.firstOrNull()?.luma
         currentLayers = next
+        clockDrawnVersion = -1 // new picture: re-pick the clock colours
         val ids = old.flatMap { listOf(it.texture, it.depthTexture) }.filter { it != 0 }
         if (ids.isNotEmpty()) GLES20.glDeleteTextures(ids.size, ids.toIntArray(), 0)
     }
@@ -375,7 +411,7 @@ class ParallaxRenderer(
         val scale = minOf(1f, CLOCK_MAX_WIDTH.toFloat() / surfaceWidth)
         val w = (surfaceWidth * scale).toInt().coerceAtLeast(1)
         val h = (surfaceHeight * scale).toInt().coerceAtLeast(1)
-        val band = clock.render(w, h, style, nowMs)
+        val band = clock.render(w, h, style, nowMs, backdrop.takeIf { backLuma != null })
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, clockTexture)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, band.bitmap, 0)
         clockTop = band.top
@@ -404,6 +440,7 @@ class ParallaxRenderer(
         val texture = newTexture()
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         val aspect = bitmap.width.toFloat() / bitmap.height
+        val luma = lumaGrid(bitmap)
         bitmap.recycle()
 
         var depthTexture = 0
@@ -414,7 +451,21 @@ class ParallaxRenderer(
                 map.recycle()
             }
         }
-        return LayerGl(layer.depth, texture, aspect, depthTexture)
+        return LayerGl(layer.depth, texture, aspect, depthTexture, luma)
+    }
+
+    private fun lumaGrid(bmp: Bitmap): LumaGrid {
+        val w = 24
+        val h = 48
+        val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        if (small !== bmp) small.recycle()
+        val values = FloatArray(w * h) { i ->
+            val c = px[i]
+            (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
+        }
+        return LumaGrid(w, h, values, bmp.width.toFloat() / bmp.height)
     }
 
     private fun decode(path: String, isFile: Boolean, maxSide: Int): Bitmap? = try {

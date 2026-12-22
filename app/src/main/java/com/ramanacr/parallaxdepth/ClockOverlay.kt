@@ -54,8 +54,13 @@ class ClockOverlay(private val context: Context) {
      * Draws the clock for a screen of [width] x [height] px, returning only the
      * strip it occupies, so redrawing it every frame during a flip stays cheap.
      */
-    fun render(width: Int, height: Int, style: ClockStyle, nowMs: Long): ClockBand =
-        if (style.splitFlap) renderFlip(width, height, style, nowMs) else renderDigital(width, height, style)
+    fun render(width: Int, height: Int, style: ClockStyle, nowMs: Long, backdrop: Backdrop? = null): ClockBand =
+        if (style.splitFlap) renderFlip(width, height, style, nowMs) else renderDigital(width, height, style, backdrop)
+
+    /** Brightness of the picture behind the clock: mean luminance 0..1 of a strip (fractions of screen height). */
+    fun interface Backdrop {
+        fun luminance(top: Float, bottom: Float): Float
+    }
 
     private fun renderFlip(width: Int, height: Int, style: ClockStyle, nowMs: Long): ClockBand {
         val now = Date(nowMs)
@@ -65,9 +70,12 @@ class ClockOverlay(private val context: Context) {
         val amPm = if (is24h) "" else DateFormat.format("a", now).toString().uppercase(Locale.getDefault())
         flip.update(digits, nowMs)
 
-        val bottom = height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE)
         val scale = style.size.coerceIn(0.5f, 1.5f)
-        val top = (bottom - flip.measureHeight(width * scale) - height * 0.01f).coerceAtLeast(0f)
+        val boardHeight = flip.measureHeight(width * scale)
+        // Never let the board run off the top of the screen.
+        val bottom = (height * style.baseline.coerceIn(MIN_BASELINE, MAX_BASELINE))
+            .coerceAtLeast(boardHeight + height * 0.03f)
+        val top = (bottom - boardHeight - height * 0.01f).coerceAtLeast(0f)
         val bandBottom = (bottom + height * 0.005f).coerceAtMost(height.toFloat())
         val band = Bitmap.createBitmap(width, (bandBottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(band)
@@ -76,10 +84,9 @@ class ClockOverlay(private val context: Context) {
         return ClockBand(band, top / height, band.height.toFloat() / height)
     }
 
-    private fun renderDigital(width: Int, height: Int, style: ClockStyle): ClockBand {
+    private fun renderDigital(width: Int, height: Int, style: ClockStyle, backdrop: Backdrop?): ClockBand {
         val fonts = fontCache ?: fontOptions(context).also { fontCache = it }
         val font = fonts[style.fontIndex.coerceIn(fonts.indices)]
-        val colors = resolveColors(style)
         val typeface = font.load(context)
 
         val now = Date()
@@ -111,13 +118,20 @@ class ClockOverlay(private val context: Context) {
         // Only the strip from the top of the date to the bottom of the digits.
         val top = (dateBaseline - dateSize * 1.2f).coerceAtLeast(0f)
         val bottom = (timeBaseline + timePaint.fontMetrics.descent).coerceAtMost(height.toFloat())
+        // Auto colours: look at the picture right behind this strip, every time it's drawn.
+        val bright = backdrop?.luminance(top / height, bottom / height)?.takeIf { it >= 0f }?.let { it > BRIGHT }
+            ?: style.brightBackground
+        val colors = resolveColors(style, bright)
+
         val bitmap = Bitmap.createBitmap(width, (bottom - top).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.translate(0f, -top)
 
         timePaint.color = colors.hours
+        addContrastShadow(timePaint)
         canvas.drawText(hours, left, timeBaseline, timePaint)
         timePaint.color = colors.minutes
+        addContrastShadow(timePaint)
         canvas.drawText(minutes, left + hoursWidth, timeBaseline, timePaint)
 
         // Date: centred above the time.
@@ -128,20 +142,34 @@ class ClockOverlay(private val context: Context) {
             textAlign = Paint.Align.CENTER
             letterSpacing = 0.05f
         }
+        addContrastShadow(datePaint)
         canvas.drawText(date, width / 2f, dateBaseline, datePaint)
 
         return ClockBand(bitmap, top / height, bitmap.height.toFloat() / height)
     }
 
-    private fun resolveColors(style: ClockStyle): ColorOption {
+    private fun resolveColors(style: ClockStyle, bright: Boolean): ColorOption {
         val index = style.colorIndex.coerceIn(COLORS.indices)
         if (index != AUTO) return COLORS[index]
-        return if (style.brightBackground) AUTO_ON_BRIGHT else AUTO_ON_DARK
+        return if (bright) AUTO_ON_BRIGHT else AUTO_ON_DARK
+    }
+
+    /**
+     * A soft glow in the opposite tone (dark behind light text, light behind dark
+     * text), so the text stays readable where the picture is busy or mixed.
+     */
+    private fun addContrastShadow(paint: Paint) {
+        val c = paint.color
+        val light = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) > 140
+        val glow = if (light) Color.argb(150, 0, 0, 0) else Color.argb(130, 255, 255, 255)
+        paint.setShadowLayer(paint.textSize * 0.06f, 0f, paint.textSize * 0.01f, glow)
     }
 
     companion object {
         const val MIN_BASELINE = 0.22f
         const val MAX_BASELINE = 0.70f
+        /** Mean luminance above which the backdrop counts as bright. */
+        private const val BRIGHT = 0.58f
         private const val AUTO = 0
 
         private val AUTO_ON_DARK = ColorOption("", 0xFFFFB347.toInt(), Color.WHITE, Color.WHITE)

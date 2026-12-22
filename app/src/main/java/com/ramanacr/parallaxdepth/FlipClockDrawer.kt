@@ -63,7 +63,7 @@ class FlipClockDrawer {
     /** Height of the whole clock (date line + board) for a given width, in px. */
     fun measureHeight(width: Float): Float {
         val card = cardSize(width)
-        return card.second + width * (BOARD_PAD * 2 + LABEL_SIZE * 1.9f)
+        return card.second + width * (BOARD_PAD * 2 + LABEL_ROW)
     }
 
     /**
@@ -80,17 +80,19 @@ class FlipClockDrawer {
         val left = (canvasWidth - rowWidth) / 2f
         val cardTop = bottom - pad - cardH
 
-        // Board.
-        val board = RectF(left - pad, cardTop - pad, left + rowWidth + pad, bottom)
+        // Board, with a header row for the date: everything sits on near-black,
+        // so it stays readable on any photo.
+        val board = RectF(left - pad, cardTop - pad - width * LABEL_ROW, left + rowWidth + pad, bottom)
         canvas.drawRoundRect(board, pad, pad, boardPaint)
 
-        // Weekday / date above the board, AM/PM tag at its top right.
+        // Weekday / date top left, AM/PM top right, in airport yellow.
         labelPaint.textSize = width * LABEL_SIZE
+        val labelBaseline = board.top + pad * 0.6f + width * LABEL_SIZE
         labelPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(weekday, board.left + pad * 0.2f, board.top - width * LABEL_SIZE * 0.6f, labelPaint)
+        canvas.drawText(weekday, left, labelBaseline, labelPaint)
         if (amPm.isNotEmpty()) {
             labelPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(amPm, board.right - pad * 0.2f, board.top - width * LABEL_SIZE * 0.6f, labelPaint)
+            canvas.drawText(amPm, left + rowWidth, labelBaseline, labelPaint)
         }
 
         digitPaint.textSize = cardH * 0.80f
@@ -196,6 +198,7 @@ class FlipClockDrawer {
         const val PAIR_GAP = 0.045f
         const val BOARD_PAD = 0.025f
         const val LABEL_SIZE = 0.05f
+        const val LABEL_ROW = 0.075f // header row height, of the width
         const val SEAM = 0.022f // of card height, ≈ 2–3 dp
 
         val BOARD = Color.rgb(12, 12, 12)
