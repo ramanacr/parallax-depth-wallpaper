@@ -39,10 +39,11 @@ object MatteRefine {
     private const val MARGIN = 0.07f
     /** Size the plate is filled at (it is smooth anyway). */
     private const val WORK_SCALE = 4
-    /** Difference (0..1) below which a pixel counts as plain wall, and above which as fully subject. */
-    private const val T0 = 0.06f
-    private const val SPAN = 0.16f
-    /** Above this noise level the background is too busy for difference matting. */
+    /** Difference (0..1) above the wall's own noise where the subject starts, and over which it fades in. */
+    private const val T0 = 0.04f
+    private const val ABOVE_NOISE = 0.02f
+    private const val SPAN = 0.20f
+    /** Above this start level the background is too busy for difference matting. */
     private const val BUSY = 0.12f
 
     /**
@@ -81,7 +82,7 @@ object MatteRefine {
         //    part of the band, where the subject's glow has mostly faded.
         val inner = dilate(seed, w, h, (r * 0.6f).roundToInt())
         val noise = percentile(diff, 0.75f) { band[it] && !inner[it] }
-        val t0 = max(T0, noise + 0.03f)
+        val t0 = max(T0, noise + ABOVE_NOISE)
         // Busy background (foliage, a street...): the difference can't tell subject from
         // background, so keep the segmenter's matte and fill only a narrow gap, as before.
         if (t0 > BUSY) return plain(photo, alpha, subject, w, h, g)
@@ -90,7 +91,8 @@ object MatteRefine {
         val a2 = FloatArray(n)
         for (i in 0 until n) {
             if (!band[i]) continue
-            val da = ((diff[i] - t0) / SPAN).coerceIn(0f, 1f)
+            val x = ((diff[i] - t0) / SPAN).coerceIn(0f, 1f)
+            val da = x * x * (3 - 2 * x) // smooth fade, so the glow has no hard outer edge
             a2[i] = max(if (alpha[i] > 0.9f) alpha[i] else 0f, da)
         }
 
@@ -113,39 +115,18 @@ object MatteRefine {
             front[i] = ((a * 255f).roundToInt().coerceIn(0, 255) shl 24) or col
         }
 
-        // 6. Back: the wall is smooth here (low noise), so the plate is used over the whole
-        //    band; that also removes the faint outer glow, too weak to join the subject.
-        return Result(front, blend(photo, plate, band, w, h, g), false)
+        // 6. Back: refill wherever the subject or its glow reaches, this time from the real
+        //    wall right around it (so it matches the light there, e.g. inside an outline),
+        //    and keep the real wall, with its texture, everywhere else.
+        val reach = dilate(BooleanArray(n) { a2[it] > 0.01f || alpha[it] > 0.9f }, w, h, g)
+        return Result(front, plate(photo, reach, w, h), false)
     }
 
     /** The segmenter's matte as it is, and the old narrow fill behind it. */
     private fun plain(photo: IntArray, alpha: FloatArray, subject: IntArray, w: Int, h: Int, g: Int): Result {
         val n = w * h
         val gap = dilate(BooleanArray(n) { alpha[it] > 0.01f }, w, h, g)
-        val plate = plate(photo, gap, w, h)
-        return Result(subject.copyOf(), blend(photo, plate, gap, w, h, g), true)
-    }
-
-    /** Photo with [plate] over [where], edges feathered. */
-    private fun blend(photo: IntArray, plate: IntArray, where: BooleanArray, w: Int, h: Int, g: Int): IntArray {
-        val n = w * h
-        val mix = FloatArray(n) { if (where[it]) 1f else 0f }
-        val fr = max(1, (g * 0.7f).roundToInt())
-        boxBlur(mix, w, h, fr)
-        boxBlur(mix, w, h, fr)
-        // Never let feathering show the subject: inside [where] stays fully plate.
-        for (i in 0 until n) if (where[i]) mix[i] = 1f
-        val back = IntArray(n)
-        for (i in 0 until n) {
-            val m = mix[i]
-            val p = photo[i]
-            back[i] = if (m <= 0f) p or OPAQUE else {
-                val q = plate[i]
-                fun ch(s: Int) = (((p shr s) and 0xFF) * (1 - m) + ((q shr s) and 0xFF) * m).roundToInt().coerceIn(0, 255)
-                OPAQUE or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
-            }
-        }
-        return back
+        return Result(subject.copyOf(), plate(photo, gap, w, h), true)
     }
 
     /** The photo with [unknown] pixels filled smoothly from the rest; opaque. */
