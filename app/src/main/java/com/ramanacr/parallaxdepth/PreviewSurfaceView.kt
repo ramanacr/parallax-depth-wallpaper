@@ -22,10 +22,6 @@ class PreviewSurfaceView @JvmOverloads constructor(
 
     /** Full-screen width / height, portrait. */
     private val aspect: Float = screenAspect(context)
-        val w = minOf(a, b).toFloat()
-        val h = maxOf(a, b).toFloat()
-        if (h > 0f) w / h else 9f / 20f
-    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val availW = View.MeasureSpec.getSize(widthMeasureSpec)
