@@ -105,21 +105,31 @@ class WallpaperSettings(context: Context) {
 
     val autoLastChange: Long get() = prefs.getLong(KEY_AUTO_LAST, 0L)
 
+    /** When the phone was last seen locked (screen off or lock screen showing). */
+    val autoLockedAt: Long get() = prefs.getLong(KEY_AUTO_LOCKED_AT, 0L)
+
+    /**
+     * Notes that the phone is locked, so the next unlock counts. Written once per
+     * lock (not on every check), and shared by the home and lock-screen copies.
+     */
+    fun noteLocked(nowMs: Long) {
+        if (autoWallpaper && autoLockedAt <= autoLastChange) prefs.edit().putLong(KEY_AUTO_LOCKED_AT, nowMs).apply()
+    }
+
     /** Favourites that still exist. */
     fun liveFavourites(): List<String> = favourites.filter { store.get(it) != null }
 
     /**
      * Switches to the next favourite if auto wallpaper is on and it's time.
-     * Called by the wallpaper when it becomes visible ([unlock] = false) or the
-     * phone is unlocked ([unlock] = true). Returns true when the scene changed.
+     * Called by the wallpaper whenever it checks the lock state; [unlocked] is
+     * true when the phone is on and not locked. "Every unlock" changes once per
+     * lock-unlock, however many times (and by however many copies) it is asked.
+     * Returns true when the scene changed.
      */
-    fun maybeAutoRotate(nowMs: Long, unlock: Boolean): Boolean {
+    fun maybeAutoRotate(nowMs: Long, unlocked: Boolean): Boolean {
         if (!autoWallpaper) return false
-        // Home and lock screen can each run a copy of the wallpaper, and both hear the
-        // same unlock: ignore a second request within a few seconds of a change.
-        if (nowMs - autoLastChange < AutoWallpaper.DEBOUNCE_MS) return false
-        if (!AutoWallpaper.isDue(autoInterval, autoLastChange, nowMs, unlock)) return false
-        prefs.edit().putLong(KEY_AUTO_LAST, nowMs).apply()
+        if (!AutoWallpaper.isDue(autoInterval, autoLastChange, nowMs, unlocked, autoLockedAt)) return false
+        prefs.edit().putLong(KEY_AUTO_LAST, nowMs).commit()
         val next = AutoWallpaper.next(liveFavourites(), currentScene) ?: return false
         if (next == currentScene) return false
         switchTo(next)
@@ -244,6 +254,7 @@ class WallpaperSettings(context: Context) {
         const val KEY_AUTO = "auto_wallpaper"
         const val KEY_AUTO_INTERVAL = "auto_interval"
         const val KEY_AUTO_LAST = "auto_last_change"
+        const val KEY_AUTO_LOCKED_AT = "auto_locked_at"
         const val KEY_HOUR_MODE = "hour_mode"
         const val KEY_LEADING_ZERO = "leading_zero"
 
@@ -275,9 +286,6 @@ class WallpaperSettings(context: Context) {
 /** Pure rules for auto wallpaper, kept apart so they can be unit-tested. */
 object AutoWallpaper {
 
-    /** Two wallpaper copies (home and lock) report the same unlock; changes closer than this are one. */
-    const val DEBOUNCE_MS = 5_000L
-
     /** Interval choices in minutes; 0 = every unlock. */
     val INTERVALS = listOf(0, 15, 60, 180, 360, 720, 1440)
 
@@ -287,9 +295,12 @@ object AutoWallpaper {
         else -> "${minutes / 60} h"
     }
 
-    /** Due on every unlock for interval 0; otherwise once the interval has passed. */
-    fun isDue(intervalMin: Int, lastMs: Long, nowMs: Long, unlock: Boolean): Boolean =
-        if (intervalMin == 0) unlock else nowMs - lastMs >= intervalMin * 60_000L
+    /**
+     * Interval 0: due when unlocked after having been locked since the last change.
+     * Timers: due once the interval has passed (shown the next time the wallpaper is seen).
+     */
+    fun isDue(intervalMin: Int, lastMs: Long, nowMs: Long, unlocked: Boolean, lockedAtMs: Long): Boolean =
+        if (intervalMin == 0) unlocked && lockedAtMs > lastMs else nowMs - lastMs >= intervalMin * 60_000L
 
     /** The favourite after [current] (in a stable order, wrapping round), or null if there are none. */
     fun next(favourites: List<String>, current: String): String? {

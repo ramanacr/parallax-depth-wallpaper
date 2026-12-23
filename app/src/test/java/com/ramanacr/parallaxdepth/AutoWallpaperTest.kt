@@ -28,17 +28,23 @@ class AutoWallpaperTest {
     }
 
     @Test
-    fun everyUnlockIsDueOnlyOnUnlock() {
-        assertTrue(AutoWallpaper.isDue(0, lastMs = 0, nowMs = 1, unlock = true))
-        assertFalse(AutoWallpaper.isDue(0, lastMs = 0, nowMs = 10_000_000, unlock = false))
+    fun everyUnlockIsDueOncePerLock() {
+        // Locked at 500 after the last change at 100: the unlock is due.
+        assertTrue(AutoWallpaper.isDue(0, lastMs = 100, nowMs = 900, unlocked = true, lockedAtMs = 500))
+        // Still locked: not yet.
+        assertFalse(AutoWallpaper.isDue(0, lastMs = 100, nowMs = 900, unlocked = false, lockedAtMs = 500))
+        // Already changed for this unlock (another copy, or a second check): not again.
+        assertFalse(AutoWallpaper.isDue(0, lastMs = 900, nowMs = 950, unlocked = true, lockedAtMs = 500))
+        // Never locked since turning it on: nothing to do.
+        assertFalse(AutoWallpaper.isDue(0, lastMs = 100, nowMs = 10_000_000, unlocked = true, lockedAtMs = 0))
     }
 
     @Test
     fun timersAreDueOnceTheIntervalHasPassed() {
         val hour = 60 * 60_000L
-        assertFalse(AutoWallpaper.isDue(60, lastMs = 0, nowMs = hour - 1, unlock = false))
-        assertTrue(AutoWallpaper.isDue(60, lastMs = 0, nowMs = hour, unlock = false))
-        assertTrue(AutoWallpaper.isDue(60, lastMs = 0, nowMs = hour, unlock = true))
+        assertFalse(AutoWallpaper.isDue(60, lastMs = 0, nowMs = hour - 1, unlocked = true, lockedAtMs = 0))
+        assertTrue(AutoWallpaper.isDue(60, lastMs = 0, nowMs = hour, unlocked = false, lockedAtMs = 0))
+        assertTrue(AutoWallpaper.isDue(60, lastMs = 0, nowMs = hour, unlocked = true, lockedAtMs = 0))
     }
 
     @Test

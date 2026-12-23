@@ -52,10 +52,12 @@ class ParallaxWallpaperService : WallpaperService() {
                     // dismiss animation runs it can still report "locked".
                     Intent.ACTION_USER_PRESENT -> {
                         renderer.setLocked(false)
-                        // Auto wallpaper "every unlock" (or a timer that ran out while locked).
-                        if (!isPreview) settings.maybeAutoRotate(System.currentTimeMillis(), unlock = true)
+                        autoRotate(unlocked = true)
                     }
-                    Intent.ACTION_SCREEN_OFF -> renderer.setLocked(!isPreview)
+                    Intent.ACTION_SCREEN_OFF -> {
+                        renderer.setLocked(!isPreview)
+                        if (!isPreview) settings.noteLocked(System.currentTimeMillis())
+                    }
                     else -> updateLockState()
                 }
                 scheduleLockRecheck()
@@ -98,14 +100,14 @@ class ParallaxWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             this.visible = visible
             if (visible) {
-                // A timed auto-wallpaper change shows up as soon as the wallpaper is seen.
-                if (!isPreview) settings.maybeAutoRotate(System.currentTimeMillis(), unlock = false)
                 updateLockState()
                 scheduleLockRecheck()
                 updatePowerMode()
                 glView.onResume()
                 driver.start()
             } else {
+                // Hidden because the screen went off: the phone is locking.
+                if (!isPreview && !power.isInteractive) settings.noteLocked(System.currentTimeMillis())
                 driver.stop()
                 glView.onPause()
                 tilt.stop()
@@ -114,7 +116,16 @@ class ParallaxWallpaperService : WallpaperService() {
 
         private fun updateLockState() {
             // The picker's preview behaves like the home screen.
-            renderer.setLocked(!isPreview && keyguard.isKeyguardLocked)
+            val locked = keyguard.isKeyguardLocked
+            renderer.setLocked(!isPreview && locked)
+            // Auto wallpaper doesn't rely on the unlock broadcast alone (some phones
+            // deliver it late or not to wallpapers): every lock check counts.
+            if (!isPreview && locked) settings.noteLocked(System.currentTimeMillis())
+            autoRotate(unlocked = !locked && power.isInteractive)
+        }
+
+        private fun autoRotate(unlocked: Boolean) {
+            if (!isPreview) settings.maybeAutoRotate(System.currentTimeMillis(), unlocked)
         }
 
         /** Asks the keyguard again once its animations have settled. */
