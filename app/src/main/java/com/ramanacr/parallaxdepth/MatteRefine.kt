@@ -47,6 +47,9 @@ object MatteRefine {
     private const val SPAN = 0.20f
     /** Above this start level the background is too busy for difference matting. */
     private const val BUSY = 0.12f
+    /** Rounds of growing the cut along the subject, and the fewest new pixels worth another round. */
+    private const val MAX_GROW = 16
+    private const val MIN_GROWTH = 20
 
     /**
      * @param photo opaque ARGB photo, w×h
@@ -97,13 +100,44 @@ object MatteRefine {
     /**
      * The automatic matte by difference against a clean plate, and that plate; null when the
      * background is too busy (or the subject too big) to trust it, so the segmenter's matte is used.
+     *
+     * The segmenter sometimes finds only part of a thin subject (the top of a neon outline, say).
+     * So the cut then grows: anything clearly different from the wall that touches the subject,
+     * has colours the subject already has, and is not just a shadow, joins it, and the wall is
+     * re-estimated around the larger subject. This repeats until nothing more joins.
      */
     private fun autoMatte(photo: IntArray, alpha: FloatArray, w: Int, h: Int): Pair<FloatArray, IntArray>? {
         val n = w * h
+        var seed = BooleanArray(n) { alpha[it] > 0.02f }
+        if (seed.none { it }) return FloatArray(n) to IntArray(n) { photo[it] or OPAQUE }
+        var pass = pass(photo, alpha, seed, w, h, null) ?: return null
+        // Busy background (foliage, a street...): the difference can't tell subject from background.
+        if (pass.t0 > BUSY) return null
+
+        val colours = subjectColours(photo, seed, pass.matte)
+        var count = seed.count { it }
+        for (round in 0 until MAX_GROW) {
+            val grow = seed.copyOf()
+            for (i in 0 until n) {
+                if (!grow[i] && pass.matte[i] > 0.5f && colours[colourKey(photo[i])] && !isShadow(photo[i], pass.plate[i])) grow[i] = true
+            }
+            val grown = grow.count { it }
+            if (grown - count < MIN_GROWTH) break
+            val next = pass(photo, alpha, grow, w, h, pass.t0) ?: break
+            seed = grow
+            count = grown
+            pass = next
+        }
+        return pass.matte to pass.plate
+    }
+
+    private class Pass(val matte: FloatArray, val plate: IntArray, val t0: Float)
+
+    /** One estimate of wall and matte around [seed]; null if the band would cover almost everything. */
+    private fun pass(photo: IntArray, alpha: FloatArray, seed: BooleanArray, w: Int, h: Int, fixedT0: Float?): Pass? {
+        val n = w * h
         // 1. Clean plate: everything within MARGIN of the subject is treated as unknown.
         val r = max(4, (w * MARGIN).roundToInt())
-        val seed = BooleanArray(n) { alpha[it] > 0.02f }
-        if (seed.none { it }) return FloatArray(n) to IntArray(n) { photo[it] or OPAQUE }
         val band = dilate(seed, w, h, r)
         // A subject filling almost the whole picture leaves too little wall to estimate.
         if (band.count { it } > n * 0.9f) return null
@@ -123,15 +157,15 @@ object MatteRefine {
         boxBlur(diff, w, h, br)
         boxBlur(diff, w, h, br)
 
-        // 3. Noise level: how well the plate predicts the real background in the outer
-        //    part of the band, where the subject's glow has mostly faded.
-        val inner = dilate(seed, w, h, (r * 0.6f).roundToInt())
-        val noise = percentile(diff, 0.75f) { band[it] && !inner[it] }
-        val t0 = max(T0, noise + ABOVE_NOISE)
-        // Busy background (foliage, a street...): the difference can't tell subject from background.
-        if (t0 > BUSY) return null
+        // 3. Noise level (first pass only): how well the plate predicts the real background in
+        //    the outer part of the band, where the subject's glow has mostly faded.
+        val t0 = fixedT0 ?: run {
+            val inner = dilate(seed, w, h, (r * 0.6f).roundToInt())
+            val noise = percentile(diff, 0.75f) { band[it] && !inner[it] }
+            max(T0, noise + ABOVE_NOISE)
+        }
 
-        // 4. Refined matte: solid where the segmenter is sure, plus whatever differs from the wall.
+        // 4. Matte: solid where the segmenter is sure, plus whatever differs from the wall.
         val a2 = FloatArray(n)
         for (i in 0 until n) {
             if (!band[i]) continue
@@ -139,7 +173,36 @@ object MatteRefine {
             val da = x * x * (3 - 2 * x) // smooth fade, so the glow has no hard outer edge
             a2[i] = max(if (alpha[i] > 0.9f) alpha[i] else 0f, da)
         }
-        return a2 to plate
+        return Pass(a2, plate, t0)
+    }
+
+    /** Colour bins (16 levels a channel) found in the subject, widened by one bin each way. */
+    private fun subjectColours(photo: IntArray, seed: BooleanArray, matte: FloatArray): BooleanArray {
+        val counts = IntArray(4096)
+        var total = 0
+        for (i in photo.indices) if (seed[i] && matte[i] > 0.5f) { counts[colourKey(photo[i])]++; total++ }
+        val min = max(5, (total * 0.0005f).toInt())
+        val out = BooleanArray(4096)
+        for (k in 0 until 4096) {
+            if (counts[k] < min) continue
+            val r = k shr 8; val g = (k shr 4) and 15; val b = k and 15
+            for (dr in -1..1) for (dg in -1..1) for (db in -1..1) {
+                val rr = r + dr; val gg = g + dg; val bb = b + db
+                if (rr in 0..15 && gg in 0..15 && bb in 0..15) out[(rr shl 8) or (gg shl 4) or bb] = true
+            }
+        }
+        return out
+    }
+
+    internal fun colourKey(c: Int) = (((c shr 20) and 15) shl 8) or (((c shr 12) and 15) shl 4) or ((c shr 4) and 15)
+
+    /** Darker than the wall with the same colour balance: a shadow, which shouldn't pull the cut along. */
+    internal fun isShadow(pixel: Int, wall: Int): Boolean {
+        val pr = (pixel shr 16) and 0xFF; val pg = (pixel shr 8) and 0xFF; val pb = pixel and 0xFF
+        val wr = (wall shr 16) and 0xFF; val wg = (wall shr 8) and 0xFF; val wb = wall and 0xFF
+        if (pr + pg + pb >= 0.9f * (wr + wg + wb + 3)) return false
+        val r1 = (pr + 1f) / (wr + 1f); val r2 = (pg + 1f) / (wg + 1f); val r3 = (pb + 1f) / (wb + 1f)
+        return max(r1, max(r2, r3)) - min(r1, min(r2, r3)) < 0.15f
     }
 
     /** The photo with [unknown] pixels filled smoothly from the rest; opaque. */

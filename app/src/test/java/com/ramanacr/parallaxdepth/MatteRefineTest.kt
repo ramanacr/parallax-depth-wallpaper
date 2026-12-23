@@ -172,4 +172,39 @@ class MatteRefineTest {
         assertTrue(alpha(r.front[idx(100, 100)]) > 0.99f)
         assertEquals(0f, alpha(r.front[idx(150, 250)]), 0.001f)
     }
+
+    @Test
+    fun cutGrowsAlongAnOutlineTheSegmenterOnlyHalfFound() {
+        val (photo, full) = neonScene()
+        // The segmenter only found the top of the ring.
+        val subject = IntArray(w * h) { i -> if (i / w < 125 && (full[i] ushr 24) == 255) full[i] else 0 }
+        val r = MatteRefine.refine(photo, subject, w, h)
+        assertFalse(r.keptOriginal)
+        for ((x, y) in listOf(150 to 150, 49 to 150, 100 to 200)) {
+            assertTrue("ring at $x,$y", alpha(r.front[idx(x, y)]) > 0.9f)
+        }
+        // Still not the wall inside it.
+        assertTrue(alpha(r.front[idx(100, 160)]) < 0.05f)
+    }
+
+    @Test
+    fun cutDoesNotGrowIntoADifferentColouredObject() {
+        val photo = IntArray(w * h) { argb(255, 40, 40, 50) }
+        val subject = IntArray(w * h)
+        for (y in 130 until 170) for (x in 60 until 100) {
+            photo[idx(x, y)] = argb(255, 230, 120, 20); subject[idx(x, y)] = argb(255, 230, 120, 20)
+        }
+        // A green bar touching the subject and running far past it.
+        for (y in 145 until 155) for (x in 100 until 200) photo[idx(x, y)] = argb(255, 30, 200, 60)
+        val r = MatteRefine.refine(photo, subject, w, h)
+        assertTrue(alpha(r.front[idx(80, 150)]) > 0.9f)
+        assertTrue(alpha(r.front[idx(185, 150)]) < 0.1f)
+    }
+
+    @Test
+    fun shadowTest() {
+        assertTrue(MatteRefine.isShadow(argb(255, 20, 20, 25), argb(255, 40, 40, 50)))
+        assertFalse(MatteRefine.isShadow(argb(255, 200, 90, 10), argb(255, 40, 40, 50)))
+        assertFalse(MatteRefine.isShadow(argb(255, 10, 30, 10), argb(255, 40, 40, 50)))
+    }
 }
