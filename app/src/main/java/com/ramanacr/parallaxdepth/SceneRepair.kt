@@ -7,7 +7,11 @@ import android.util.Log
 import java.io.File
 
 /**
- * One-time repair for scenes made before 2.0.1. Their gap fill could leave
+ * Brings saved scenes up to date. Scenes made in 2.1 or later keep their
+ * original photo, so their cut is simply redone when [SceneBuilder.CUT_VERSION]
+ * goes up (the user's edits are kept).
+ *
+ * Older scenes get a one-time repair if made before 2.0.1. Their gap fill could leave
  * black areas behind a large subject, which showed up when the subject moved.
  * The saved cut-out tells exactly where the gap is, so the background is
  * refilled with [BackgroundFill] (and the thumbnail and depth map remade).
@@ -20,8 +24,21 @@ object SceneRepair {
     fun run(context: Context, depth: DepthEstimator?): Int {
         val store = SceneStore(context)
         var repaired = 0
+        var builder: SceneBuilder? = null
         for (entry in store.list()) {
             if (entry.isSample) continue
+            // Scenes with a kept original: redo the cut once whenever the cut has improved.
+            if (entry.canEditCut) {
+                val dir = entry.folder!!
+                if (File(dir, SceneStore.cutMarker(SceneBuilder.CUT_VERSION)).exists()) continue
+                runCatching {
+                    val photo = SceneBuilder.decodeOriginal(dir) ?: return@runCatching
+                    val b = builder ?: SceneBuilder(context).also { builder = it }
+                    b.recutBlocking(dir, photo, depth?.takeIf { it.isModelReady && entry.depth != null })
+                    repaired++
+                }.onFailure { Log.w(TAG, "Couldn't redo the cut of ${entry.id}", it) }
+                continue
+            }
             val back = entry.back ?: continue
             val dir = back.parentFile ?: continue
             val marker = File(dir, SceneStore.FILL_V2)

@@ -3,12 +3,7 @@ package com.ramanacr.parallaxdepth
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.ImageDecoder
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -83,57 +78,123 @@ class SceneBuilder(context: Context) {
         val result = runCatching {
             val stats = foreground?.let { subjectStats(it) }
             val hasSubject = stats != null && stats.coverage in MIN_COVERAGE..MAX_COVERAGE
+            val baseline = if (hasSubject) (stats!!.topFraction + 0.08f).coerceIn(0.27f, 0.55f) else 0.40f
 
-            val baseline = if (hasSubject) {
-                (stats!!.topFraction + 0.08f).coerceIn(0.27f, 0.55f)
-            } else {
-                0.40f
-            }
-            // Sharper cut (drops see-through parts, keeps glow) and a clean wall behind it.
-            val cut = if (hasSubject) refineCut(photo, foreground!!) else null
-            val front = cut?.first
-            val back = cut?.second ?: photo
-            val bright = brightness(back, baseline) > 150
+            val w = photo.width
+            val h = photo.height
+            // The segmenter's matte, or nothing when it found no usable subject (the user can still paint one in).
+            val seg = if (hasSubject) alphaOf(foreground!!, w, h) else ByteArray(w * h)
 
             val dir = store.newSceneDir()
-            if (hasSubject) {
-                File(dir, SceneStore.FRONT).outputStream().use { front!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
-            depth?.let { estimator ->
-                runCatching {
-                    val map = estimator.estimate(back)
-                    File(dir, SceneStore.DEPTH).outputStream().use { map.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }.onFailure { Log.w(TAG, "Depth estimate failed", it) }
-            }
-            File(dir, SceneStore.THUMB).outputStream().use {
-                SceneStore.thumbnail(back, front).compress(Bitmap.CompressFormat.JPEG, 85, it)
-            }
-            File(dir, SceneStore.FILL_V2).createNewFile() // background made with the fixed fill
-            // Written last: a folder counts as a scene once back.jpg exists.
-            File(dir, SceneStore.BACK).outputStream().use { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            // Kept so the cut can be edited, and redone when the cut gets better.
+            File(dir, SceneStore.ORIGINAL).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            saveGrey(File(dir, SceneStore.SEG), seg, w, h)
+            val back = cut(dir, photo, seg, null, depth)
+            val bright = brightness(back, baseline) > 150
 
-            val note = failNote ?: if (!hasSubject) "No clear subject in this picture, so the clock is drawn on top." else null
+            val note = failNote ?: if (!hasSubject) "No clear subject in this picture, so the clock is drawn on top. You can paint one in with Edit cut-out in the Studio." else null
             Scene(dir.name, hasSubject, baseline, bright, note)
         }
         main.post { done(result) }
     }
 
-    /** Refined cut-out and background ([MatteRefine]); falls back to the plain fill if it fails. */
-    private fun refineCut(photo: Bitmap, subject: Bitmap): Pair<Bitmap, Bitmap> {
+    /**
+     * Redoes a scene's cut from its kept original, with the user's [edits] (saved
+     * with it; null or blank clears them). [done] gets true when there is a subject.
+     */
+    fun recut(id: String, edits: ByteArray?, depth: DepthEstimator?, done: (Result<Boolean>) -> Unit) {
+        worker.execute {
+            val result = runCatching {
+                val dir = store.get(id)?.takeIf { it.canEditCut }?.folder ?: error("This wallpaper has no original photo")
+                val editsFile = File(dir, SceneStore.EDITS)
+                val photo = decodeOriginal(dir) ?: error("Unreadable original")
+                if (edits == null || CutEdits.isBlank(edits)) editsFile.delete()
+                else saveGrey(editsFile, edits, photo.width, photo.height)
+                recutBlocking(dir, photo, depth)
+                File(dir, SceneStore.FRONT).exists()
+            }
+            main.post { done(result) }
+        }
+    }
+
+    /** What the cut editor needs: the photo, the automatic matte and the saved edits. */
+    class CutSource(val photo: Bitmap, val matte: ByteArray, val edits: ByteArray)
+
+    /** Blocking; call off the main thread. */
+    fun loadCutSource(id: String): CutSource? {
+        val dir = store.get(id)?.takeIf { it.canEditCut }?.folder ?: return null
+        val photo = decodeOriginal(dir) ?: return null
         val w = photo.width
         val h = photo.height
-        val fg = if (subject.width == w && subject.height == h) subject else Bitmap.createScaledBitmap(subject, w, h, true)
-        return try {
-            val img = IntArray(w * h).also { photo.getPixels(it, 0, w, 0, 0, w, h) }
-            val sub = IntArray(w * h).also { fg.getPixels(it, 0, w, 0, 0, w, h) }
-            val r = MatteRefine.refine(img, sub, w, h)
-            if (r.keptOriginal) Log.i(TAG, "Busy background: kept the segmenter's matte")
-            Bitmap.createBitmap(r.front, w, h, Bitmap.Config.ARGB_8888) to
-                Bitmap.createBitmap(r.back, w, h, Bitmap.Config.ARGB_8888)
+        val matteFile = File(dir, SceneStore.MATTE)
+        if (!matteFile.exists()) recutBlocking(dir, photo, null)
+        val matte = loadGrey(matteFile, w, h) ?: ByteArray(w * h)
+        val edits = loadGrey(File(dir, SceneStore.EDITS), w, h) ?: CutEdits.blank(w * h)
+        return CutSource(photo, matte, edits)
+    }
+
+    /** Blocking. Rebuilds front, back, matte, thumbnail (and depth when given) from the kept originals. */
+    internal fun recutBlocking(dir: File, photo: Bitmap, depth: DepthEstimator?) {
+        val w = photo.width
+        val h = photo.height
+        val seg = loadGrey(File(dir, SceneStore.SEG), w, h) ?: ByteArray(w * h)
+        val edits = loadGrey(File(dir, SceneStore.EDITS), w, h)
+        cut(dir, photo, seg, edits, depth)
+    }
+
+    /**
+     * Makes and saves the layers: refined cut-out ([MatteRefine]) with the user's edits,
+     * the background behind it, the thumbnail and (with [depth]) the depth map.
+     * Each file is written under a temporary name first, so a running wallpaper never
+     * reads half a file. Returns the background.
+     */
+    private fun cut(dir: File, photo: Bitmap, seg: ByteArray, edits: ByteArray?, depth: DepthEstimator?): Bitmap {
+        val w = photo.width
+        val h = photo.height
+        val img = IntArray(w * h).also { photo.getPixels(it, 0, w, 0, 0, w, h) }
+        val sub = IntArray(w * h) { (seg[it].toInt() and 0xFF) shl 24 }
+        val refined = try {
+            MatteRefine.refine(img, sub, w, h, edits)
         } catch (e: OutOfMemoryError) {
             Log.w(TAG, "Not enough memory to refine the cut; using the plain one", e)
-            fg to BackgroundFill.behind(photo, fg)
+            null
         }
+        val front: Bitmap?
+        val back: Bitmap
+        if (refined != null) {
+            if (refined.keptOriginal) Log.i(TAG, "Busy background: kept the segmenter's matte")
+            val solid = refined.front.count { (it ushr 24) > 8 }
+            front = if (solid > 0) Bitmap.createBitmap(refined.front, w, h, Bitmap.Config.ARGB_8888) else null
+            back = Bitmap.createBitmap(refined.back, w, h, Bitmap.Config.ARGB_8888)
+            val matte = ByteArray(w * h) { (refined.matte[it] * 255f).roundToInt().coerceIn(0, 255).toByte() }
+            saveGrey(File(dir, SceneStore.MATTE), matte, w, h)
+        } else {
+            val px = IntArray(w * h) { ((seg[it].toInt() and 0xFF) shl 24) or (img[it] and 0xFFFFFF) }
+            front = if (seg.any { it.toInt() != 0 }) Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888) else null
+            back = if (front != null) BackgroundFill.behind(photo, front) else photo
+        }
+
+        if (front != null) writeAtomic(File(dir, SceneStore.FRONT)) { front.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        else File(dir, SceneStore.FRONT).delete()
+        depth?.takeIf { it.isModelReady }?.let { estimator ->
+            runCatching {
+                val map = estimator.estimate(back)
+                writeAtomic(File(dir, SceneStore.DEPTH)) { map.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }.onFailure { Log.w(TAG, "Depth estimate failed", it) }
+        }
+        writeAtomic(File(dir, SceneStore.THUMB)) { SceneStore.thumbnail(back, front).compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        File(dir, SceneStore.FILL_V2).createNewFile()
+        File(dir, SceneStore.cutMarker(CUT_VERSION)).createNewFile()
+        // Written last: a folder counts as a scene once back.jpg exists.
+        writeAtomic(File(dir, SceneStore.BACK)) { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        return back
+    }
+
+    /** The alpha channel of [bmp], scaled to w×h, one byte per pixel. */
+    private fun alphaOf(bmp: Bitmap, w: Int, h: Int): ByteArray {
+        val src = if (bmp.width == w && bmp.height == h) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
+        val px = IntArray(w * h).also { src.getPixels(it, 0, w, 0, 0, w, h) }
+        return ByteArray(w * h) { (px[it] ushr 24).toByte() }
     }
 
     private class SubjectStats(val coverage: Float, val topFraction: Float)
@@ -217,11 +278,42 @@ class SceneBuilder(context: Context) {
         }
     }
 
-    private companion object {
-        const val TAG = "SceneBuilder"
-        const val MAX_SIDE = 2048
-        const val MIN_COVERAGE = 0.01f
-        const val MAX_COVERAGE = 0.85f
-        const val OPAQUE = 0xFF000000.toInt()
+    companion object {
+        /** Bump when the cut gets better: scenes with a kept original are redone once. */
+        const val CUT_VERSION = 3
+
+        /** Saves one byte per pixel as a grey PNG. */
+        fun saveGrey(file: File, values: ByteArray, w: Int, h: Int) {
+            val px = IntArray(w * h) { val v = values[it].toInt() and 0xFF; OPAQUE or (v shl 16) or (v shl 8) or v }
+            writeAtomic(file) { Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+
+        /** Reads a grey PNG back as one byte per pixel, scaled to w×h; null if missing. */
+        fun loadGrey(file: File, w: Int, h: Int): ByteArray? {
+            if (!file.exists()) return null
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            var bmp = BitmapFactory.decodeFile(file.path, opts) ?: return null
+            if (bmp.width != w || bmp.height != h) bmp = Bitmap.createScaledBitmap(bmp, w, h, true)
+            val px = IntArray(w * h).also { bmp.getPixels(it, 0, w, 0, 0, w, h) }
+            return ByteArray(w * h) { ((px[it] shr 8) and 0xFF).toByte() }
+        }
+
+        fun decodeOriginal(dir: File): Bitmap? = BitmapFactory.decodeFile(
+            File(dir, SceneStore.ORIGINAL).path,
+            BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+        )
+
+        /** Writes under a temporary name, then renames, so readers never see half a file. */
+        fun writeAtomic(file: File, write: (java.io.OutputStream) -> Unit) {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.outputStream().use(write)
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        }
+
+        private const val TAG = "SceneBuilder"
+        private const val MAX_SIDE = 2048
+        private const val MIN_COVERAGE = 0.01f
+        private const val MAX_COVERAGE = 0.85f
+        private const val OPAQUE = 0xFF000000.toInt()
     }
 }

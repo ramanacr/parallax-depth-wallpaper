@@ -1,6 +1,5 @@
 package com.ramanacr.parallaxdepth
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,7 +110,11 @@ class MatteRefineTest {
         for (y in 120 until 180) for (x in 70 until 130) subject[idx(x, y)] = argb(255, 200, 30, 30)
         val r = MatteRefine.refine(photo, subject, w, h)
         assertTrue(r.keptOriginal)
-        assertArrayEquals(subject, r.front)
+        // The segmenter's matte, with the photo's own colours.
+        for (i in subject.indices) {
+            assertEquals(subject[i] ushr 24, r.front[i] ushr 24)
+            if (subject[i] != 0) assertEquals(photo[i] and 0xFFFFFF, r.front[i] and 0xFFFFFF)
+        }
         // The square's area is filled (opaque), the rest untouched.
         assertTrue(r.back.all { (it ushr 24) == 0xFF })
         assertEquals(photo[idx(5, 5)], r.back[idx(5, 5)])
@@ -140,5 +143,33 @@ class MatteRefineTest {
         val a = FloatArray(30 * 20) { 0.4f }
         MatteRefine.boxBlur(a, 30, 20, 3)
         assertTrue(a.all { abs(it - 0.4f) < 1e-5f })
+    }
+
+    @Test
+    fun eraseRemovesAndRestoreAddsWithPhotoColours() {
+        val (photo, subject) = neonScene()
+        val edits = CutEdits.blank(w * h)
+        // Erase the right side of the ring, restore a patch of plain wall at the top left.
+        CutEdits.dab(edits, w, h, 150f, 150f, 8f, restore = false)
+        CutEdits.dab(edits, w, h, 20f, 20f, 6f, restore = true)
+        val r = MatteRefine.refine(photo, subject, w, h, edits)
+        assertTrue(alpha(r.front[idx(150, 150)]) < 0.01f)
+        assertTrue(alpha(r.front[idx(20, 20)]) > 0.99f)
+        assertEquals(photo[idx(20, 20)] and 0xFFFFFF, r.front[idx(20, 20)] and 0xFFFFFF)
+        // The erased ring is background again: it stays in the back picture, not filled over.
+        assertEquals(photo[idx(150, 150)], r.back[idx(150, 150)])
+        // The automatic matte is reported without the edits, for the editor.
+        assertTrue(r.matte[idx(150, 150)] > 0.9f)
+        assertEquals(0f, r.matte[idx(20, 20)], 0.001f)
+    }
+
+    @Test
+    fun noSubjectButRestoredAreaBecomesSubject() {
+        val photo = IntArray(w * h) { argb(255, 60, 70, 80) }
+        val edits = CutEdits.blank(w * h)
+        CutEdits.dab(edits, w, h, 100f, 100f, 10f, restore = true)
+        val r = MatteRefine.refine(photo, IntArray(w * h), w, h, edits)
+        assertTrue(alpha(r.front[idx(100, 100)]) > 0.99f)
+        assertEquals(0f, alpha(r.front[idx(150, 250)]), 0.001f)
     }
 }

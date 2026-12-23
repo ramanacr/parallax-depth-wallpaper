@@ -14,6 +14,8 @@ import kotlin.math.roundToInt
  *   scenes/<id>/front.png  cut-out subject (optional)
  *   scenes/<id>/depth.png  depth map of the background (optional)
  *   scenes/<id>/thumb.jpg  gallery thumbnail
+ *   scenes/<id>/original.jpg, seg.png  the photo and the segmenter's matte (2.1+), so the cut can be redone
+ *   scenes/<id>/matte.png  automatic matte before the user's edits; edits.png  the user's brush strokes
  * The built-in sample is the scene [SAMPLE] and lives in the APK's assets.
  */
 class SceneStore(context: Context) {
@@ -26,6 +28,9 @@ class SceneStore(context: Context) {
         val front get() = dir?.let { File(it, FRONT) }?.takeIf { it.exists() }
         val depth get() = dir?.let { File(it, DEPTH) }?.takeIf { it.exists() }
         val thumb get() = dir?.let { File(it, THUMB) }?.takeIf { it.exists() }
+        val folder get() = dir
+        /** Made in 2.1 or later: the original photo is kept, so the cut-out can be edited and redone. */
+        val canEditCut get() = dir?.let { File(it, ORIGINAL).exists() && File(it, SEG).exists() } == true
     }
 
     /** Newest first, with the sample last. */
@@ -67,6 +72,12 @@ class SceneStore(context: Context) {
         const val THUMB = "thumb.jpg"
         /** Marks a background made (or repaired) with the gap fill that can't leave black areas. */
         const val FILL_V2 = "fill_v2"
+        const val ORIGINAL = "original.jpg"
+        const val SEG = "seg.png"
+        const val MATTE = "matte.png"
+        const val EDITS = "edits.png"
+        /** Marks a cut made with the current [SceneBuilder.CUT_VERSION]; older ones are redone. */
+        fun cutMarker(version: Int) = "cut_v$version"
 
         /** Small picture for the gallery: background with the subject on top. */
         fun thumbnail(back: Bitmap, front: Bitmap?): Bitmap {

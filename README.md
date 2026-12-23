@@ -11,6 +11,7 @@ A full editor for the clock and date, saved per scene:
 - **Effects:** opacity; atmospheric depth (tints the time with the picture); an adaptive edge stroke (outline coloured from the picture); shadow; stroke (all, HH only or MM only; fill and stroke, or stroke only).
 - **Transform:** rotation, stretch, horizontal and vertical skew, bottom and left edge skew.
 - **Date:** shown or hidden, with its own size, position, rotation, format (6 styles), font, colour and caps.
+- **Edit cut-out (2.1):** in the Studio, paint with **Erase** or **Restore** to fix what the subject finder got wrong (one finger paints, two fingers zoom); glow and edges are still worked out automatically. Each wallpaper keeps its original photo, so its cut is redone automatically whenever the cut gets better, with your edits kept.
 - **App:** Library (scenes and favourites), New (photo to scene), Studio, Settings (clock, animation, auto wallpaper, app and permissions, support), full-screen preview, and reset.
 
 See [docs/STUDIO_SPEC.md](docs/STUDIO_SPEC.md) for the design.

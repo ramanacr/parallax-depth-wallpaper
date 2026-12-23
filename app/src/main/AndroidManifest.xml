@@ -35,6 +35,11 @@
             android:name=".FullPreviewActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <activity
+            android:name=".CutEditorActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
         <service
             android:name=".ParallaxWallpaperService"
             android:exported="true"

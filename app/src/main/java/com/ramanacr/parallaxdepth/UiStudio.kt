@@ -4,6 +4,7 @@ package com.ramanacr.parallaxdepth
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.widget.Toast
 import android.opengl.GLSurfaceView
 import android.os.PowerManager
 import android.text.format.DateFormat
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +82,17 @@ fun StudioScreen(state: AppState) {
         // Header: title, full-screen preview, reset.
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Studio", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            HeaderButton("Edit cut-out", icon = Icons.Filled.Edit) {
+                val scene = SceneStore(context).get(state.currentScene)
+                when {
+                    scene == null || scene.isSample ->
+                        Toast.makeText(context, "Add one of your photos to edit its cut-out.", Toast.LENGTH_LONG).show()
+                    !scene.canEditCut ->
+                        Toast.makeText(context, "This wallpaper was made before cut-out editing. Add the photo again to edit it.", Toast.LENGTH_LONG).show()
+                    else -> CutEditorActivity.open(context, scene.id)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             HeaderButton("Full-screen preview") {
                 context.startActivity(Intent(context, FullPreviewActivity::class.java))
             }
@@ -129,13 +142,18 @@ fun StudioScreen(state: AppState) {
 }
 
 @Composable
-private fun HeaderButton(description: String, reset: Boolean = false, onClick: () -> Unit) {
+private fun HeaderButton(
+    description: String,
+    reset: Boolean = false,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
+) {
     IconButton(
         onClick = onClick,
         modifier = Modifier.size(44.dp).border(1.dp, Accent.copy(alpha = 0.5f), CircleShape),
         colors = IconButtonDefaults.iconButtonColors(containerColor = Accent.copy(alpha = 0.12f), contentColor = Accent),
     ) {
-        Icon(if (reset) Icons.Filled.Refresh else Icons.Filled.PlayArrow, contentDescription = description)
+        Icon(icon ?: if (reset) Icons.Filled.Refresh else Icons.Filled.PlayArrow, contentDescription = description)
     }
 }
 

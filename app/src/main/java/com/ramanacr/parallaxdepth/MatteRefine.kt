@@ -33,6 +33,8 @@ object MatteRefine {
         val back: IntArray,
         /** True when the background was too busy to trust the difference, so the segmenter's matte was kept. */
         val keptOriginal: Boolean,
+        /** The automatic matte (0..1) before the user's edits; the editor paints on top of it. */
+        val matte: FloatArray,
     )
 
     /** How far (fraction of width) around the subject the wall is re-estimated; wide enough to drop the glow. */
@@ -49,19 +51,62 @@ object MatteRefine {
     /**
      * @param photo opaque ARGB photo, w×h
      * @param subject unpremultiplied ARGB cut-out from the segmenter, same size (only its alpha is used)
+     * @param edits the user's brush strokes, one byte per pixel or null: [CutEdits.NEUTRAL] leaves the
+     *   pixel to the automatic cut, higher values force it towards subject, lower towards background
      */
-    fun refine(photo: IntArray, subject: IntArray, w: Int, h: Int): Result {
+    fun refine(photo: IntArray, subject: IntArray, w: Int, h: Int, edits: ByteArray? = null): Result {
         require(photo.size == w * h && subject.size == w * h && w > 0 && h > 0)
+        require(edits == null || edits.size == w * h)
         val n = w * h
         val alpha = FloatArray(n) { ((subject[it] ushr 24) and 0xFF) / 255f }
+        val g = max(2, w / 120)
+        val auto = autoMatte(photo, alpha, w, h)
+        val matte = auto?.first ?: alpha
+        val plate = auto?.second
 
+        // The user's strokes have the last word.
+        val a2 = if (edits == null) matte else FloatArray(n) { CutEdits.apply(matte[it], edits[it]) }
+
+        // Front: photo colour where solid; in soft pixels (glow) the colour without the wall
+        // behind it, F = (I − (1−a)·B) / a. Never the segmenter's own colours.
+        val front = IntArray(n)
+        for (i in 0 until n) {
+            val a = a2[i]
+            if (a <= 0.004f) continue
+            val p = photo[i]
+            val col = if (a > 0.9f || plate == null) p and 0xFFFFFF else {
+                val q = plate[i]
+                val k = max(a, 0.05f)
+                fun ch(s: Int): Int {
+                    val iv = (p shr s) and 0xFF
+                    val bv = (q shr s) and 0xFF
+                    return ((iv - (1 - a) * bv) / k).roundToInt().coerceIn(0, 255)
+                }
+                (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+            }
+            front[i] = ((a * 255f).roundToInt().coerceIn(0, 255) shl 24) or col
+        }
+
+        // Back: refill wherever the subject or its glow reaches, from the real wall right
+        // around it (so it matches the light there, e.g. inside an outline), and keep the
+        // real wall, with its texture, everywhere else.
+        val reach = dilate(BooleanArray(n) { a2[it] > 0.01f }, w, h, g)
+        return Result(front, plate(photo, reach, w, h), auto == null, matte)
+    }
+
+    /**
+     * The automatic matte by difference against a clean plate, and that plate; null when the
+     * background is too busy (or the subject too big) to trust it, so the segmenter's matte is used.
+     */
+    private fun autoMatte(photo: IntArray, alpha: FloatArray, w: Int, h: Int): Pair<FloatArray, IntArray>? {
+        val n = w * h
         // 1. Clean plate: everything within MARGIN of the subject is treated as unknown.
         val r = max(4, (w * MARGIN).roundToInt())
         val seed = BooleanArray(n) { alpha[it] > 0.02f }
+        if (seed.none { it }) return FloatArray(n) to IntArray(n) { photo[it] or OPAQUE }
         val band = dilate(seed, w, h, r)
-        val g = max(2, w / 120)
         // A subject filling almost the whole picture leaves too little wall to estimate.
-        if (band.count { it } > n * 0.9f) return plain(photo, alpha, subject, w, h, g)
+        if (band.count { it } > n * 0.9f) return null
         val plate = plate(photo, band, w, h)
 
         // 2. How much each pixel differs from the wall (max channel), smoothed against noise.
@@ -83,11 +128,10 @@ object MatteRefine {
         val inner = dilate(seed, w, h, (r * 0.6f).roundToInt())
         val noise = percentile(diff, 0.75f) { band[it] && !inner[it] }
         val t0 = max(T0, noise + ABOVE_NOISE)
-        // Busy background (foliage, a street...): the difference can't tell subject from
-        // background, so keep the segmenter's matte and fill only a narrow gap, as before.
-        if (t0 > BUSY) return plain(photo, alpha, subject, w, h, g)
+        // Busy background (foliage, a street...): the difference can't tell subject from background.
+        if (t0 > BUSY) return null
 
-        // 4. Refined matte.
+        // 4. Refined matte: solid where the segmenter is sure, plus whatever differs from the wall.
         val a2 = FloatArray(n)
         for (i in 0 until n) {
             if (!band[i]) continue
@@ -95,38 +139,7 @@ object MatteRefine {
             val da = x * x * (3 - 2 * x) // smooth fade, so the glow has no hard outer edge
             a2[i] = max(if (alpha[i] > 0.9f) alpha[i] else 0f, da)
         }
-
-        // 5. Front: recovered colour of soft pixels, F = (I − (1−a)·B) / a.
-        val front = IntArray(n)
-        for (i in 0 until n) {
-            val a = a2[i]
-            if (a <= 0.004f) continue
-            val p = photo[i]
-            val col = if (a > 0.9f) p and 0xFFFFFF else {
-                val q = plate[i]
-                val k = max(a, 0.05f)
-                fun ch(s: Int): Int {
-                    val iv = (p shr s) and 0xFF
-                    val bv = (q shr s) and 0xFF
-                    return ((iv - (1 - a) * bv) / k).roundToInt().coerceIn(0, 255)
-                }
-                (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
-            }
-            front[i] = ((a * 255f).roundToInt().coerceIn(0, 255) shl 24) or col
-        }
-
-        // 6. Back: refill wherever the subject or its glow reaches, this time from the real
-        //    wall right around it (so it matches the light there, e.g. inside an outline),
-        //    and keep the real wall, with its texture, everywhere else.
-        val reach = dilate(BooleanArray(n) { a2[it] > 0.01f || alpha[it] > 0.9f }, w, h, g)
-        return Result(front, plate(photo, reach, w, h), false)
-    }
-
-    /** The segmenter's matte as it is, and the old narrow fill behind it. */
-    private fun plain(photo: IntArray, alpha: FloatArray, subject: IntArray, w: Int, h: Int, g: Int): Result {
-        val n = w * h
-        val gap = dilate(BooleanArray(n) { alpha[it] > 0.01f }, w, h, g)
-        return Result(subject.copyOf(), plate(photo, gap, w, h), true)
+        return a2 to plate
     }
 
     /** The photo with [unknown] pixels filled smoothly from the rest; opaque. */
