@@ -97,7 +97,7 @@ class ClockOverlay(private val context: Context) {
         base.textSize = 100f * (spec.size * h) / bounds.height().coerceAtLeast(1)
         base.getTextBounds("8", 0, 1, bounds)
         val capH = bounds.height().toFloat()
-        val lineGap = capH * 0.12f
+        val lineGap = capH * (0.12f + spec.lineSpacing - 1f)
         val fm = base.fontMetrics
 
         val lineWidths = lines.map { line -> line.sumOf { base.measureText(it.text).toDouble() }.toFloat() }

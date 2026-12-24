@@ -47,6 +47,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import android.graphics.Color as AColor
 
 /** What the colour picker returns. */
@@ -165,27 +171,69 @@ private fun parseHex(text: String): Int? {
 fun FontPickerDialog(title: String, selected: String, sample: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val context = LocalContext.current
     val fonts = remember { FontCatalog.all(context) }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(24.dp), color = Panel) {
+    var favourites by remember { mutableStateOf(FontCatalog.favourites(context)) }
+    val recent = remember { FontCatalog.recent(context) }
+    // Filters: all, favourites, recent, then each category.
+    val filters = remember { listOf("All", "\u2605 Favourites", "Recent") + FontCatalog.Category.entries.map { it.label } }
+    var filter by rememberSaveable { mutableStateOf("All") }
+    val shown = when (filter) {
+        "All" -> fonts
+        filters[1] -> fonts.filter { it.id in favourites }
+        "Recent" -> recent.mapNotNull { id -> fonts.firstOrNull { it.id == id } }
+        else -> fonts.filter { it.category.label == filter }
+    }
+    val pick = { id: String -> FontCatalog.noteUsed(context, id); onPick(id) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(shape = RoundedCornerShape(24.dp), color = Panel, modifier = Modifier.fillMaxWidth(0.94f)) {
             Column(Modifier.padding(16.dp)) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f).padding(4.dp))
+                    Text("${fonts.size} fonts", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                    items(filters) { f ->
+                        FilterChip(
+                            selected = f == filter, onClick = { filter = f }, label = { Text(f) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Accent, selectedLabelColor = Color.Black),
+                        )
+                    }
+                }
+                if (shown.isEmpty()) {
+                    Text(
+                        if (filter == "Recent") "Fonts you pick show up here." else "Tap the star on a font to keep it here.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 40.dp, horizontal = 8.dp),
+                    )
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.heightIn(max = 520.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(fonts, key = { it.id }) { f ->
+                    items(shown, key = { it.id }) { f ->
                         val family = remember(f.id) { FontFamily(FontCatalog.typeface(context, f.id)) }
                         val isSel = f.id == selected
-                        Column(
+                        val fav = f.id in favourites
+                        Box(
                             Modifier.clip(RoundedCornerShape(14.dp)).background(PanelHigh)
                                 .border(if (isSel) 2.dp else 0.dp, if (isSel) Accent else Color.Transparent, RoundedCornerShape(14.dp))
-                                .clickable { onPick(f.id) }.padding(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .clickable { pick(f.id) },
                         ) {
-                            Text(sample, fontFamily = family, fontSize = 30.sp, maxLines = 1, overflow = TextOverflow.Clip)
-                            Text(f.label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(sample, fontFamily = family, fontSize = 30.sp, maxLines = 1, overflow = TextOverflow.Clip)
+                                Text(f.label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            Text(
+                                if (fav) "\u2605" else "\u2606",
+                                color = if (fav) Accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 20.sp,
+                                modifier = Modifier.align(Alignment.TopEnd)
+                                    .clickable { favourites = FontCatalog.toggleFavourite(context, f.id) }
+                                    .padding(8.dp),
+                            )
                         }
                     }
                 }

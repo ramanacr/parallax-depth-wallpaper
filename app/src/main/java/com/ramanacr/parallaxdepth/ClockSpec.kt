@@ -10,10 +10,11 @@ enum class TimeFormat(val label: String, val separator: String, val seconds: Boo
     COLON("HH:MM", ":", false),
     DOT("HH.MM", ".", false),
     SPACE("HH MM", " ", false),
-    SLASH("HH/MM", "/", false),
+    SLASH("HH/MM inline", "/", false),
     COLON_SS("HH:MM:SS", ":", true),
-    SLASH_SS("HH/MM/SS", "/", true),
-    STACKED("Stacked", "", false, stacked = true),
+    SLASH_SS("HH/MM/SS inline", "/", true),
+    STACKED("HH/MM stacked", "", false, stacked = true),
+    STACKED_SS("HH/MM/SS stacked", "", true, stacked = true),
 }
 
 /** Which parts of the time sit in front of the subject. */
@@ -55,6 +56,8 @@ data class ClockSpec(
     val layering: Layering = Layering.STANDARD,
     val font: String = FontCatalog.DEFAULT,
     val letterSpacing: Float = 0f,
+    /** Line height of stacked formats: 1 = normal, less overlaps the lines, more spreads them. */
+    val lineSpacing: Float = 1f,
     /** Pick light or dark from the picture behind the clock. */
     val autoColor: Boolean = true,
     val color: Int = Color.WHITE,
@@ -110,7 +113,7 @@ data class ClockSpec(
     fun toJson(): String = JSONObject().apply {
         put("visible", visible); put("kind", kind.name); put("size", size.d); put("x", x.d); put("y", y.d)
         put("format", format.name); put("layering", layering.name); put("font", font)
-        put("letterSpacing", letterSpacing.d); put("autoColor", autoColor); put("color", color)
+        put("letterSpacing", letterSpacing.d); put("lineSpacing", lineSpacing.d); put("autoColor", autoColor); put("color", color)
         if (secondaryColor != null) put("secondaryColor", secondaryColor)
         put("gradient", gradient); put("gradientAngle", gradientAngle.d)
         put("gradientScale", gradientScale.d); put("gradientOffset", gradientOffset.d)
@@ -148,6 +151,7 @@ data class ClockSpec(
                 layering = enumOr(s("layering", ""), d.layering),
                 font = s("font", d.font),
                 letterSpacing = f("letterSpacing", d.letterSpacing),
+                lineSpacing = f("lineSpacing", d.lineSpacing),
                 autoColor = b("autoColor", d.autoColor), color = i("color", d.color),
                 secondaryColor = if (o.has("secondaryColor")) o.optInt("secondaryColor") else null,
                 gradient = b("gradient", d.gradient), gradientAngle = f("gradientAngle", d.gradientAngle),
@@ -205,10 +209,14 @@ object TimeText {
 
     fun twoDigits(n: Int) = n.toString().padStart(2, '0')
 
-    /** Lines of tokens for a format: one line, or HH over MM when stacked. */
+    /** Lines of tokens for a format: one line, or HH over MM (over SS) when stacked. */
     fun lines(format: TimeFormat, hh: String, mm: String, ss: String): List<List<TimeToken>> {
         if (format.stacked) {
-            return listOf(listOf(TimeToken(hh, TimeRole.HOURS)), listOf(TimeToken(mm, TimeRole.MINUTES)))
+            return buildList {
+                add(listOf(TimeToken(hh, TimeRole.HOURS)))
+                add(listOf(TimeToken(mm, TimeRole.MINUTES)))
+                if (format.seconds) add(listOf(TimeToken(ss, TimeRole.SECONDS)))
+            }
         }
         val sep = format.separator
         return listOf(buildList {

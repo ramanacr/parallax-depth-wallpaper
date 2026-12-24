@@ -11,7 +11,7 @@ class ClockSpecTest {
     private val custom = ClockSpec(
         visible = false, kind = ClockKind.SPLIT_FLAP, size = 0.21f, x = 0.3f, y = 0.44f,
         format = TimeFormat.COLON_SS, layering = Layering.HOURS_FORWARD, font = "asset:SixCaps.ttf",
-        letterSpacing = -0.05f, autoColor = false, color = 0xFF077D4B.toInt(), secondaryColor = 0xFF010205.toInt(),
+        letterSpacing = -0.05f, lineSpacing = 0.85f, autoColor = false, color = 0xFF077D4B.toInt(), secondaryColor = 0xFF010205.toInt(),
         gradient = true, gradientAngle = 135f, gradientScale = 1.7f, gradientOffset = -0.25f,
         opacity = 0.8f, atmosphere = true, atmosphereOpacity = 0.94f, atmosphereAmount = 1f, atmosphereLuma = 1.8f,
         edge = true, edgeWidth = 10f, edgeGlow = 3f, edgeLuma = 3f,
@@ -78,6 +78,7 @@ class ClockSpecTest {
             TimeFormat.COLON_SS to listOf("09:31:07"),
             TimeFormat.SLASH_SS to listOf("09/31/07"),
             TimeFormat.STACKED to listOf("09", "31"),
+            TimeFormat.STACKED_SS to listOf("09", "31", "07"),
         )
         for (format in TimeFormat.values()) {
             val lines = TimeText.lines(format, "09", "31", "07").map { line -> line.joinToString("") { it.text } }

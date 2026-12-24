@@ -263,6 +263,9 @@ private fun TypographyTab(state: AppState) {
             Text(sample, fontFamily = family, fontSize = 36.sp, maxLines = 1)
         }) { fontPicker = true }
         SliderRow("Letter spacing", s.letterSpacing, -0.2f..0.5f, D.letterSpacing, ::num) { v -> state.updateSpec { it.copy(letterSpacing = v) } }
+        if (s.format.stacked) {
+            SliderRow("Line spacing", s.lineSpacing, 0.6f..1.6f, D.lineSpacing, ::num) { v -> state.updateSpec { it.copy(lineSpacing = v) } }
+        }
     }
     Section(note = if (s.gradient) "The time uses a gradient from the font colour to the secondary colour." else "Hours use the font colour, minutes the secondary colour.") {
         ColorRow("Font colour", if (s.autoColor) null else s.color, "Auto") { colorFor = "primary" }
