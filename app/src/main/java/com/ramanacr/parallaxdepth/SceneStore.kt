@@ -60,6 +60,16 @@ class SceneStore(context: Context) {
             // The file times are part of the layer, so a repaired picture reloads.
             val back = entry.back!!
             add(Layer(back.absolutePath, 0.0f, isFile = true, depthMapPath = entry.depth?.absolutePath, version = back.lastModified()))
+            // Nearer background planes (2.3+), each with its own depth map.
+            val dir = back.parentFile!!
+            readPlaneOrder(dir).forEachIndexed { k, order ->
+                if (k == 0) return@forEachIndexed
+                val img = File(dir, planeImage(k))
+                val dep = File(dir, planeDepth(k))
+                if (img.exists() && dep.exists()) {
+                    add(Layer(img.absolutePath, order, isFile = true, depthMapPath = dep.absolutePath, version = img.lastModified()))
+                }
+            }
             entry.front?.let { add(Layer(it.absolutePath, 1.0f, isFile = true, version = it.lastModified())) }
         }
     }
@@ -76,6 +86,24 @@ class SceneStore(context: Context) {
         const val SEG = "seg.png"
         const val MATTE = "matte.png"
         const val EDITS = "edits.png"
+        /** Depth plane k (k ≥ 1) of the background, and plane k's depth map (plane 0's is depth.png). */
+        fun planeImage(k: Int) = "plane$k.png"
+        fun planeDepth(k: Int) = if (k == 0) DEPTH else "plane${k}_depth.png"
+        private const val PLANES = "planes.txt"
+
+        fun writePlaneOrder(dir: File, orders: List<Float>) {
+            File(dir, PLANES).writeText(orders.joinToString(","))
+        }
+
+        fun readPlaneOrder(dir: File): List<Float> =
+            File(dir, PLANES).takeIf { it.exists() }?.readText()?.split(',')?.mapNotNull { it.trim().toFloatOrNull() } ?: emptyList()
+
+        /** Removes the nearer planes (not depth.png), e.g. before they are made again. */
+        fun clearPlanes(dir: File) {
+            File(dir, PLANES).delete()
+            for (k in 1..4) { File(dir, planeImage(k)).delete(); File(dir, planeDepth(k)).delete() }
+        }
+
         /** Marks a cut made with the current [SceneBuilder.CUT_VERSION]; older ones are redone. */
         fun cutMarker(version: Int) = "cut_v$version"
 

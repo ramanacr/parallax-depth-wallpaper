@@ -176,17 +176,32 @@ class SceneBuilder(context: Context) {
 
         if (front != null) writeAtomic(File(dir, SceneStore.FRONT)) { front.compress(Bitmap.CompressFormat.PNG, 100, it) }
         else File(dir, SceneStore.FRONT).delete()
-        depth?.takeIf { it.isModelReady }?.let { estimator ->
-            runCatching {
-                val map = estimator.estimate(back)
-                writeAtomic(File(dir, SceneStore.DEPTH)) { map.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }.onFailure { Log.w(TAG, "Depth estimate failed", it) }
-        }
         writeAtomic(File(dir, SceneStore.THUMB)) { SceneStore.thumbnail(back, front).compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        // Depth: a depth map, and the background split into planes by depth when it has clear steps.
+        var far: Bitmap = back
+        SceneStore.clearPlanes(dir)
+        val estimator = depth?.takeIf { it.isModelReady }
+        if (estimator == null) File(dir, SceneStore.DEPTH).delete()
+        else runCatching {
+            val map = Bitmap.createScaledBitmap(estimator.estimate(back), w, h, true)
+            val mpx = IntArray(w * h).also { map.getPixels(it, 0, w, 0, 0, w, h) }
+            val bytes = ByteArray(w * h) { ((mpx[it] shr 8) and 0xFF).toByte() }
+            val bpx = IntArray(w * h).also { back.getPixels(it, 0, w, 0, 0, w, h) }
+            val planes = DepthLayers.split(bpx, bytes, w, h)
+            planes.forEachIndexed { k, plane ->
+                val depthBmp = Bitmap.createBitmap(IntArray(w * h) { val v = plane.depth[it].toInt() and 0xFF; OPAQUE or (v shl 16) or (v shl 8) or v }, w, h, Bitmap.Config.ARGB_8888)
+                writeAtomic(File(dir, SceneStore.planeDepth(k))) { depthBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val img = Bitmap.createBitmap(plane.argb, w, h, Bitmap.Config.ARGB_8888)
+                if (k == 0) far = img
+                else writeAtomic(File(dir, SceneStore.planeImage(k))) { img.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            SceneStore.writePlaneOrder(dir, planes.map { it.order })
+            Log.i(TAG, "Background in ${planes.size} depth plane(s)")
+        }.onFailure { Log.w(TAG, "Depth estimate failed", it); SceneStore.clearPlanes(dir) }
         File(dir, SceneStore.FILL_V2).createNewFile()
         File(dir, SceneStore.cutMarker(CUT_VERSION)).createNewFile()
         // Written last: a folder counts as a scene once back.jpg exists.
-        writeAtomic(File(dir, SceneStore.BACK)) { back.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        writeAtomic(File(dir, SceneStore.BACK)) { far.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         return back
     }
 
@@ -280,7 +295,7 @@ class SceneBuilder(context: Context) {
 
     companion object {
         /** Bump when the cut gets better: scenes with a kept original are redone once. */
-        const val CUT_VERSION = 4
+        const val CUT_VERSION = 5
 
         /** Saves one byte per pixel as a grey PNG. */
         fun saveGrey(file: File, values: ByteArray, w: Int, h: Int) {
