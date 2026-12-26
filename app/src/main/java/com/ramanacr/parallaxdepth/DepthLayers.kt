@@ -111,9 +111,21 @@ object DepthLayers {
         if (maxPlanes >= 3) {
             var best3 = -1.0; var ta = 0; var tb = 0
             for (a in 1 until BINS - 1) for (b in a + 1 until BINS) between(a, b)?.let { if (it > best3) { best3 = it; ta = a; tb = b } }
-            if (best3 - best2 >= MIN_GAIN_3) return listOf(ta / BINS.toFloat(), tb / BINS.toFloat())
+            if (best3 - best2 >= MIN_GAIN_3) return listOf(cutAt(hist, ta), cutAt(hist, tb))
         }
-        return listOf(t2 / BINS.toFloat())
+        return listOf(cutAt(hist, t2))
+    }
+
+    /**
+     * The depth to cut at for a class boundary before bin [edge]: halfway between the
+     * nearest used bins on either side, so a cut never lands on a crowded depth.
+     */
+    private fun cutAt(hist: DoubleArray, edge: Int): Float {
+        var lo = edge - 1
+        while (lo > 0 && hist[lo] == 0.0) lo--
+        var hi = edge
+        while (hi < BINS - 1 && hist[hi] == 0.0) hi++
+        return ((lo + 0.5f) + (hi + 0.5f)) / 2f / BINS
     }
 
     /** Drawing order of plane k: its depth spread below the clock, which stays in front of the background. */
