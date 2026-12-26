@@ -89,6 +89,29 @@ class ParallaxRenderer(
     // --- Drawing on demand ---
     @Volatile private var dirty = true
 
+    // Live effect (snow, rain…): configured from the UI thread, simulated and drawn on the GL thread.
+    private val particles = ParticleField()
+    @Volatile private var pendingEffect: EffectSpec? = null
+    @Volatile private var effectActive = false
+    /** Battery saver: the effect stays on screen but doesn't move, so no frames are needed for it. */
+    @Volatile var effectsPaused = false
+    private var effectProgram = 0
+    private var eColor = 0
+    private var eKind = 0
+    private var frameDt = 0.016f
+    private val effectBuffer: FloatBuffer =
+        ByteBuffer.allocateDirect(ParticleField.MAX * EFFECT_FLOATS * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    private var lastEffect: EffectSpec? = null
+
+    fun setEffect(spec: EffectSpec) {
+        if (spec == lastEffect) return
+        lastEffect = spec
+        pendingEffect = spec
+        effectActive = spec.active
+        dirty = true
+    }
+
     /** Something changed that needs a new frame. */
     fun invalidate() { dirty = true }
 
@@ -102,6 +125,7 @@ class ParallaxRenderer(
         if (abs(tilt.tiltX - smoothX) > SETTLE || abs(tilt.tiltY - smoothY) > SETTLE) return true
         if (abs(pageOffset - smoothPage) > SETTLE) return true
         if (revealStartMs != 0L) return true
+        if (effectActive && !effectsPaused) return true
         if (clockShown()) {
             val nowMs = System.currentTimeMillis()
             if (nowMs / clock.tickMs(clockSpec) != clockDrawnKey || clockStyleVersion != clockDrawnVersion) return true
@@ -247,6 +271,10 @@ class ParallaxRenderer(
         dShift = GLES20.glGetUniformLocation(depthProgram, "uShift")
         dFocus = GLES20.glGetUniformLocation(depthProgram, "uFocus")
 
+        effectProgram = buildProgram(EFFECT_VERTEX_SHADER, EFFECT_FRAGMENT_SHADER)
+        eColor = GLES20.glGetUniformLocation(effectProgram, "uColor")
+        eKind = GLES20.glGetUniformLocation(effectProgram, "uKind")
+
         pendingLayers?.let { currentLayers = it }
         pendingLayers = null
         imageLayers = loadLayers(currentLayers)
@@ -279,32 +307,85 @@ class ParallaxRenderer(
         updateReveal()
         updateClockIfNeeded()
 
+        pendingEffect?.let { particles.configure(it); pendingEffect = null }
+        if (particles.count > 0 && !effectsPaused) particles.step(frameDt, smoothX.coerceIn(-1f, 1f))
+
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(program)
+        bindQuad()
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glUniform1i(uTex, 0)
 
-        // Both programs bind aPos/aUv to the same locations, so set the quad up once.
+        // Back strip tucks behind layers nearer than CLOCK_DEPTH (the subject);
+        // front strip goes over everything. Effect particles are drawn in between,
+        // each behind the first layer nearer than itself.
+        val shown = clockShown() && clockDrawnKey >= 0
+        var backDone = !(shown && clockBack.present)
+        var drawnTo = Float.NEGATIVE_INFINITY
+        fun particlesUpTo(z: Float) {
+            if (z > drawnTo) { drawEffect(drawnTo, z); drawnTo = z }
+        }
+        for (l in imageLayers) {
+            if (!backDone && l.depth > CLOCK_DEPTH) {
+                particlesUpTo(CLOCK_DEPTH)
+                drawClock(clockBack)
+                backDone = true
+            }
+            particlesUpTo(l.depth)
+            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.depth)
+        }
+        if (!backDone) { particlesUpTo(CLOCK_DEPTH); drawClock(clockBack) }
+        if (shown && clockFront.present) drawClock(clockFront)
+        particlesUpTo(Float.POSITIVE_INFINITY)
+    }
+
+    /** Both quad programs bind aPos/aUv to the same locations; the effect uses them differently. */
+    private fun bindQuad() {
         quad.position(0)
         GLES20.glVertexAttribPointer(A_POS, 2, GLES20.GL_FLOAT, false, STRIDE, quad)
         GLES20.glEnableVertexAttribArray(A_POS)
         quad.position(2)
         GLES20.glVertexAttribPointer(A_UV, 2, GLES20.GL_FLOAT, false, STRIDE, quad)
         GLES20.glEnableVertexAttribArray(A_UV)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glUniform1i(uTex, 0)
+    }
 
-        // Back strip tucks behind layers nearer than CLOCK_DEPTH (the subject);
-        // front strip goes over everything.
-        val shown = clockShown() && clockDrawnKey >= 0
-        var backDone = !(shown && clockBack.present)
-        for (l in imageLayers) {
-            if (!backDone && l.depth > CLOCK_DEPTH) {
-                drawClock(clockBack)
-                backDone = true
-            }
-            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.depth)
+    /** Draws the effect's particles with depth in [zFrom, zTo), each moved by its own parallax. */
+    private fun drawEffect(zFrom: Float, zTo: Float) {
+        val n = particles.count
+        if (n == 0 || effectProgram == 0) return
+        val spec = particles.spec
+        val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
+        val wind = smoothX.coerceIn(-1f, 1f)
+        effectBuffer.clear()
+        var drawn = 0
+        for (i in 0 until n) {
+            val z = particles.z[i]
+            if (z < zFrom || z >= zTo) continue
+            val parallax = z - focus
+            val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
+            val oy = smoothY * parallax * MAX_SHIFT * intensity
+            val cx = (particles.x[i] * 2f - 1f) * globalZoom + ox
+            val cy = (1f - particles.y[i] * 2f) * globalZoom + oy
+            val sizePx = ParticleField.sizeAt(spec, z, particles.scale[i]) * surfaceWidth * globalZoom
+            effectBuffer.put(cx).put(cy).put(sizePx.coerceIn(1f, 512f))
+                .put(particles.alpha(i)).put(particles.rotation(i, wind))
+            drawn++
         }
-        if (!backDone) drawClock(clockBack)
-        if (shown && clockFront.present) drawClock(clockFront)
+        if (drawn == 0) return
+        effectBuffer.position(0)
+        GLES20.glUseProgram(effectProgram)
+        val c = spec.tint
+        GLES20.glUniform3f(eColor, ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f)
+        GLES20.glUniform1f(eKind, spec.kind.ordinal.toFloat())
+        GLES20.glVertexAttribPointer(A_POS, 2, GLES20.GL_FLOAT, false, EFFECT_FLOATS * 4, effectBuffer)
+        effectBuffer.position(2)
+        GLES20.glVertexAttribPointer(A_UV, 3, GLES20.GL_FLOAT, false, EFFECT_FLOATS * 4, effectBuffer)
+        val glow = spec.kind == EffectKind.FIREFLIES || spec.kind == EffectKind.DUST
+        if (glow) GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE) // light adds up
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, drawn)
+        if (glow) GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(program)
+        bindQuad()
     }
 
     /**
@@ -467,6 +548,7 @@ class ParallaxRenderer(
         val now = SystemClock.uptimeMillis()
         val dt = if (lastFrameMs == 0L) 0.016f else ((now - lastFrameMs) / 1000f).coerceIn(0f, 0.1f)
         lastFrameMs = now
+        frameDt = dt
 
         val timeConstant = 0.03f + smoothing * 0.35f // seconds
         val a = 1f - exp(-dt / timeConstant)
@@ -649,6 +731,53 @@ class ParallaxRenderer(
         private const val REVEAL_ZOOM = 0.06f
         private const val A_POS = 0
         private const val A_UV = 1
+
+        private const val EFFECT_FLOATS = 5
+
+        /** One point per particle: aPos = clip position, aUv = (size px, alpha, rotation). */
+        private const val EFFECT_VERTEX_SHADER = """
+            attribute vec2 aPos;
+            attribute vec3 aUv;
+            varying float vAlpha;
+            varying float vRot;
+            void main() {
+                gl_Position = vec4(aPos, 0.0, 1.0);
+                gl_PointSize = aUv.x;
+                vAlpha = aUv.y;
+                vRot = aUv.z;
+            }
+        """
+
+        /** Shapes drawn in the point: 1 snow, 2 rain streak, 3 firefly, 4 light dust, 5 petal. */
+        private const val EFFECT_FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform vec3 uColor;
+            uniform float uKind;
+            varying float vAlpha;
+            varying float vRot;
+            void main() {
+                vec2 p = gl_PointCoord - vec2(0.5);
+                float c = cos(vRot); float s = sin(vRot);
+                p = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+                float r = length(p);
+                float a = 0.0;
+                if (uKind < 1.5) {
+                    a = smoothstep(0.5, 0.12, r);
+                } else if (uKind < 2.5) {
+                    a = smoothstep(0.045, 0.0, abs(p.x)) * smoothstep(0.5, 0.2, abs(p.y));
+                } else if (uKind < 3.5) {
+                    a = exp(-r * r * 40.0) + 0.35 * exp(-r * r * 9.0);
+                    a *= smoothstep(0.5, 0.42, r);
+                } else if (uKind < 4.5) {
+                    a = smoothstep(0.5, 0.36, r) * 0.55 + smoothstep(0.5, 0.44, r) * smoothstep(0.38, 0.46, r) * 0.25;
+                } else {
+                    vec2 q = p * vec2(1.0, 2.1);
+                    a = smoothstep(0.5, 0.38, length(q));
+                }
+                a *= vAlpha;
+                gl_FragColor = vec4(uColor * a, a);
+            }
+        """
 
         private const val VERTEX_SHADER = """
             attribute vec2 aPos;

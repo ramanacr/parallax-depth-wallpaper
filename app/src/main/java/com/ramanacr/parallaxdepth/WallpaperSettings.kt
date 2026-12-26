@@ -32,6 +32,11 @@ class WallpaperSettings(context: Context) {
         get() = prefs.getInt(KEY_FOCUS, DEFAULT_FOCUS)
         set(value) = prefs.edit().putInt(KEY_FOCUS, value.coerceIn(0, 100)).apply()
 
+    /** The current scene's live effect (snow, rain, fireflies…). */
+    var effect: EffectSpec
+        get() = EffectSpec.fromJson(prefs.getString(KEY_EFFECT, null))
+        set(value) = prefs.edit().putString(KEY_EFFECT, value.toJson()).apply()
+
     /**
      * Everything the Studio edits about the clock and date, for the current scene.
      * Scenes saved by 1.0.0 have separate keys instead; they are converted on read.
@@ -222,6 +227,7 @@ class WallpaperSettings(context: Context) {
     fun applyTo(renderer: ParallaxRenderer) {
         renderer.intensity = intensity / 100f
         renderer.focus = focus / 100f
+        renderer.setEffect(effect)
         renderer.smoothing = smoothing / 100f
         renderer.pageScrollEnabled = pageScroll
         renderer.unlockZoomEnabled = unlockZoom
@@ -243,6 +249,7 @@ class WallpaperSettings(context: Context) {
         const val KEY_SCENE = "scene"
         const val KEY_INTENSITY = "intensity"
         const val KEY_FOCUS = "focus"
+        const val KEY_EFFECT = "effect"
         const val DEFAULT_FOCUS = 40
         const val KEY_SMOOTHING = "smoothing"
         const val KEY_PAGE_SCROLL = "page_scroll"
@@ -279,7 +286,7 @@ class WallpaperSettings(context: Context) {
 
         /** Saved per scene. The 1.0.0 clock keys are listed so old scenes still convert. */
         private val PER_SCENE_KEYS = listOf(
-            KEY_INTENSITY, KEY_FOCUS, KEY_CLOCK_SPEC, KEY_BRIGHT,
+            KEY_INTENSITY, KEY_FOCUS, KEY_EFFECT, KEY_CLOCK_SPEC, KEY_BRIGHT,
             KEY_SHOW_CLOCK, KEY_SUBJECT_IN_FRONT, KEY_CLOCK_TYPE, KEY_CLOCK_FONT, KEY_CLOCK_COLOR,
             KEY_CLOCK_POSITION, KEY_CLOCK_X, KEY_CLOCK_SIZE,
         )

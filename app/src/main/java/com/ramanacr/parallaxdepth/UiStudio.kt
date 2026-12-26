@@ -68,7 +68,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val TABS = listOf("Basics", "Typography", "Effects", "Transform", "Date", "Date settings")
+private val TABS = listOf("Basics", "Atmosphere", "Typography", "Effects", "Transform", "Date", "Date settings")
 
 @Composable
 fun StudioScreen(state: AppState) {
@@ -120,10 +120,11 @@ fun StudioScreen(state: AppState) {
         Column(Modifier.weight(1f).fillMaxWidth().background(Panel).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             when (tab) {
                 0 -> BasicsTab(state)
-                1 -> TypographyTab(state)
-                2 -> EffectsTab(state)
-                3 -> TransformTab(state)
-                4 -> DateTab(state)
+                1 -> AtmosphereTab(state)
+                2 -> TypographyTab(state)
+                3 -> EffectsTab(state)
+                4 -> TransformTab(state)
+                5 -> DateTab(state)
                 else -> DateSettingsTab(state)
             }
             Spacer(Modifier.height(24.dp))
@@ -241,6 +242,37 @@ private fun BasicsTab(state: AppState) {
         }
     }
     Hint("Tip: drag the time or the date on the preview to move it.")
+}
+
+/** Live effects drawn between the picture's depth layers. */
+@Composable
+private fun AtmosphereTab(state: AppState) {
+    val e = state.effect
+    var pickColor by remember { mutableStateOf(false) }
+    Section(note = "Particles drawn between the layers of your picture: behind your subject, around it or in front. Tilt the phone and they move with the depth; tilt sideways and the wind follows. Saved for this picture.") {
+        ChipRow("Effect", EffectKind.entries, e.kind, { it.label }) { k -> state.updateEffect { it.copy(kind = k) } }
+    }
+    if (e.kind != EffectKind.NONE) {
+        Section {
+            ChipRow("Where", EffectPlace.entries, e.place, { it.label }) { p -> state.updateEffect { it.copy(place = p) } }
+            SliderRow("Amount", e.amount, 0.05f..1f, 0.5f, ::pct0) { v -> state.updateEffect { it.copy(amount = v) } }
+            SliderRow("Speed", e.speed, 0f..1f, 0.5f, ::pct0) { v -> state.updateEffect { it.copy(speed = v) } }
+            SliderRow("Size", e.size, 0f..1f, 0.5f, ::pct0) { v -> state.updateEffect { it.copy(size = v) } }
+            ColorRow("Colour", e.color, "${e.kind.label} default") { pickColor = true }
+        }
+        Hint("With battery saver on, effects stay on screen but stop moving.")
+    }
+    if (pickColor) {
+        ColorPickerDialog(
+            title = "Effect colour", initial = e.color ?: e.kind.defaultColor, allowClear = true,
+            onDismiss = { pickColor = false },
+        ) { choice ->
+            // Clear goes back to the effect's own colour.
+            val c = (choice as? ColorChoice.Pick)?.color
+            state.updateEffect { it.copy(color = c) }
+            pickColor = false
+        }
+    }
 }
 
 /** Pivot slider value: which end stays still, or the depth in between. */

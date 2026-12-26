@@ -34,6 +34,8 @@ class AppState(context: Context) {
         private set
     var focus by mutableIntStateOf(settings.focus)
         private set
+    var effect by mutableStateOf(settings.effect)
+        private set
     var currentScene by mutableStateOf(settings.currentScene)
         private set
     /** Bumped whenever scenes or favourites change, so lists reload. */
@@ -66,6 +68,15 @@ class AppState(context: Context) {
         if (next == spec) return
         spec = next
         settings.clockSpec = next
+        settings.saveSceneSettings()
+        settings.applyTo(renderer)
+    }
+
+    fun updateEffect(change: (EffectSpec) -> EffectSpec) {
+        val next = change(effect)
+        if (next == effect) return
+        effect = next
+        settings.effect = next
         settings.saveSceneSettings()
         settings.applyTo(renderer)
     }
@@ -131,6 +142,7 @@ class AppState(context: Context) {
         spec = settings.clockSpec
         intensity = settings.intensity
         focus = settings.focus
+        effect = settings.effect
         currentScene = settings.currentScene
         scenesVersion++
         settings.applyTo(renderer)

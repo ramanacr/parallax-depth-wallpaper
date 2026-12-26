@@ -139,6 +139,7 @@ class ParallaxWallpaperService : WallpaperService() {
         private fun updatePowerMode() {
             val saver = power.isPowerSaveMode
             driver.maxFps = settings.maxFps(saver)
+            renderer.effectsPaused = saver // effects stay on screen but don't animate
             if (visible) {
                 tilt.stop()
                 tilt.start(lowPower = saver)
