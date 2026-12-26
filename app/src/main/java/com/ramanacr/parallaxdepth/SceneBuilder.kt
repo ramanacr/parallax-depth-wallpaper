@@ -25,6 +25,8 @@ import kotlin.math.roundToInt
  */
 class SceneBuilder(context: Context) {
 
+    private val context: Context = context.applicationContext
+
     /** A built scene, saved in [SceneStore] under [id]. */
     data class Scene(
         val id: String,
@@ -151,12 +153,16 @@ class SceneBuilder(context: Context) {
     private fun cut(dir: File, photo: Bitmap, seg: ByteArray, edits: ByteArray?, depth: DepthEstimator?): Bitmap {
         val w = photo.width
         val h = photo.height
+        val t0 = android.os.SystemClock.uptimeMillis()
+        var tCut = 0L
+        var tDepth = 0L
+        var planeCount = 0
         val img = IntArray(w * h).also { photo.getPixels(it, 0, w, 0, 0, w, h) }
         val sub = IntArray(w * h) { (seg[it].toInt() and 0xFF) shl 24 }
         val refined = try {
             MatteRefine.refine(img, sub, w, h, edits)
         } catch (e: OutOfMemoryError) {
-            Log.w(TAG, "Not enough memory to refine the cut; using the plain one", e)
+            Diagnostics.error(context, TAG, "Not enough memory to refine the cut; using the plain one", e)
             null
         }
         val front: Bitmap?
@@ -180,6 +186,7 @@ class SceneBuilder(context: Context) {
         // Depth: a depth map, and the background split into planes by depth when it has clear steps.
         var far: Bitmap = back
         SceneStore.clearPlanes(dir)
+        tCut = android.os.SystemClock.uptimeMillis() - t0
         val estimator = depth?.takeIf { it.isModelReady }
         if (estimator == null) File(dir, SceneStore.DEPTH).delete()
         else runCatching {
@@ -196,8 +203,15 @@ class SceneBuilder(context: Context) {
                 else writeAtomic(File(dir, SceneStore.planeImage(k))) { img.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             SceneStore.writePlaneOrder(dir, planes.map { it.order })
-            Log.i(TAG, "Background in ${planes.size} depth plane(s)")
-        }.onFailure { Log.w(TAG, "Depth estimate failed", it); SceneStore.clearPlanes(dir) }
+            planeCount = planes.size
+            tDepth = android.os.SystemClock.uptimeMillis() - t0 - tCut
+        }.onFailure { Diagnostics.error(context, TAG, "Depth estimate failed", it); SceneStore.clearPlanes(dir) }
+        Diagnostics.info(
+            context, TAG,
+            "Cut ${w}x$h: cut-out ${tCut} ms" + (if (refined?.keptOriginal == true) " (busy background)" else "") +
+                (if (estimator != null) ", depth + planes ${tDepth} ms, $planeCount plane(s)" else ", no depth") +
+                (if (front == null) ", no subject" else ""),
+        )
         File(dir, SceneStore.FILL_V2).createNewFile()
         File(dir, SceneStore.cutMarker(CUT_VERSION)).createNewFile()
         // Written last: a folder counts as a scene once back.jpg exists.

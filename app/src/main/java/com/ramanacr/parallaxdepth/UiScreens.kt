@@ -303,6 +303,27 @@ fun SettingsScreen(state: AppState) {
             InfoLine("Photos", "Uses the system photo picker: no gallery permission needed")
         }
 
+        ExpandableSection("Diagnostics", "For reporting a problem") {
+            var shown by remember { mutableIntStateOf(0) }
+            val facts = remember(shown) { Diagnostics.device(context) }
+            val events = remember(shown) { Diagnostics.recent(context, 25) }
+            facts.forEach { (k, v) -> InfoLine(k, v) }
+            Text("Recent events", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            if (events.isEmpty()) Text("Nothing yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            events.asReversed().forEach { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 1.dp)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Button(onClick = {
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Parallax Depth diagnostics", Diagnostics.report(context)))
+                    android.widget.Toast.makeText(context, "Report copied. Paste it into a message or an issue.", android.widget.Toast.LENGTH_LONG).show()
+                }) { Text("Copy report") }
+                TextButton(onClick = { Diagnostics.clear(context); shown++ }) { Text("Clear") }
+                TextButton(onClick = { shown++ }) { Text("Refresh") }
+            }
+            Text("The report has phone and app details and recent events only: no photos or personal data. Nothing is sent unless you paste it somewhere.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        }
+
         ExpandableSection("Support & about", "Version ${BuildConfig.VERSION_NAME}") {
             LinkRow("Privacy policy") { open(context, "$REPO_URL/blob/main/PRIVACY.md") }
             LinkRow("Report a problem or suggest a feature") { open(context, "$REPO_URL/issues") }

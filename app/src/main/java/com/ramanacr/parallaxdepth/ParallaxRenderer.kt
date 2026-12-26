@@ -156,6 +156,7 @@ class ParallaxRenderer(
         val aspect: Float,
         val depthTexture: Int = 0,
         val colors: ColorGrid? = null,
+        val bytes: Long = 0,
     )
 
     /** A coarse colour map of a layer, for picking clock colours and effects. */
@@ -398,11 +399,68 @@ class ParallaxRenderer(
         if (ids.isNotEmpty()) GLES20.glDeleteTextures(ids.size, ids.toIntArray(), 0)
     }
 
+    /**
+     * Loads the layers' textures within a memory budget: a picture with depth planes can
+     * have four full-size layers, which older phones can't hold. Each layer is scaled so
+     * the total fits; depth maps are smooth and get a small size of their own. A layer that
+     * still runs out of memory is retried smaller, and a nearer plane is skipped if it must be.
+     */
     private fun loadLayers(layers: List<Layer>): List<LayerGl> {
-        val maxSize = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
-        return layers.sortedBy { it.depth }
-            .mapNotNull { loadTexture(it, minOf(maxSize, MAX_TEXTURE_SIDE)) }
+        val started = SystemClock.uptimeMillis()
+        val glMax = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
+        if (glMax > 0) Diagnostics.noteInt(context, "gl_max_texture", glMax)
+        val maxSide = minOf(if (glMax > 0) glMax else MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE)
+        val sorted = layers.sortedBy { it.depth }
+
+        // Full-size pixels if every layer were loaded at maxSide, against the budget.
+        val sizes = sorted.map { bounds(it.path, it.isFile) }
+        val wanted = sizes.sumOf { (w, h) ->
+            val k = minOf(1f, maxSide.toFloat() / max(1, max(w, h)))
+            (w * k).toDouble() * (h * k)
+        } * 4
+        val budget = textureBudgetBytes()
+        val fit = if (wanted > budget) kotlin.math.sqrt(budget / wanted).toFloat() else 1f
+        val side = (maxSide * fit).toInt().coerceAtLeast(MIN_TEXTURE_SIDE)
+
+        var bytes = 0L
+        val loaded = sorted.mapIndexedNotNull { i, layer ->
+            val gl = try {
+                loadTexture(layer, side)
+            } catch (e: OutOfMemoryError) {
+                Diagnostics.error(context, TAG, "Out of memory loading layer ${i + 1}; retrying smaller", e)
+                try { loadTexture(layer, side / 2) } catch (e2: OutOfMemoryError) {
+                    Diagnostics.error(context, TAG, "Skipped layer ${i + 1}: not enough memory", e2)
+                    null
+                }
+            }
+            gl?.also { bytes += it.bytes }
+        }
+        val ms = SystemClock.uptimeMillis() - started
+        Diagnostics.note(
+            context, "last_load",
+            "${loaded.size}/${layers.size} layers, ${bytes / (1 shl 20)} MB textures, max side $side px, ${ms} ms",
+        )
+        if (fit < 1f) Diagnostics.info(context, TAG, "Layers scaled to $side px to fit ${budget.toLong() / (1 shl 20)} MB")
+        return loaded
     }
+
+    /** How much texture memory a scene may use on this phone. */
+    private fun textureBudgetBytes(): Double {
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
+        val mb = when {
+            am == null -> 96
+            am.isLowRamDevice -> 40
+            am.memoryClass < 256 -> 72
+            else -> 128
+        }
+        return mb * 1024.0 * 1024.0
+    }
+
+    private fun bounds(path: String, isFile: Boolean): Pair<Int, Int> = try {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        (if (isFile) File(path).inputStream() else context.assets.open(path)).use { BitmapFactory.decodeStream(it, null, o) }
+        max(1, o.outWidth) to max(1, o.outHeight)
+    } catch (e: Exception) { 1 to 1 }
 
     /** Eases the displayed tilt towards the sensor value, independent of frame rate. */
     private fun updateMotion() {
@@ -474,17 +532,20 @@ class ParallaxRenderer(
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         val aspect = bitmap.width.toFloat() / bitmap.height
         val colors = colorGrid(bitmap)
+        var bytes = bitmap.width.toLong() * bitmap.height * 4
         bitmap.recycle()
 
         var depthTexture = 0
         layer.depthMapPath?.let { path ->
-            decode(path, layer.isFile, maxSide)?.let { map ->
+            // Depth is smooth: a small texture is enough and saves a lot of memory.
+            decode(path, layer.isFile, minOf(maxSide, DEPTH_TEXTURE_SIDE))?.let { map ->
                 depthTexture = newTexture()
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, map, 0)
+                bytes += map.width.toLong() * map.height * 4
                 map.recycle()
             }
         }
-        return LayerGl(layer.depth, texture, aspect, depthTexture, colors)
+        return LayerGl(layer.depth, texture, aspect, depthTexture, colors, bytes)
     }
 
     private fun colorGrid(bmp: Bitmap): ColorGrid {
@@ -504,14 +565,21 @@ class ParallaxRenderer(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open().use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
-        while (max(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+        // Sample down by powers of two while that stays at or above the limit, then scale exactly.
+        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        open().use { BitmapFactory.decodeStream(it, null, opts) }
+        val bmp = open().use { BitmapFactory.decodeStream(it, null, opts) }
+        // Power-of-two sampling can leave it above the limit: scale down the rest of the way.
+        if (bmp != null && max(bmp.width, bmp.height) > maxSide) {
+            val k = maxSide.toFloat() / max(bmp.width, bmp.height)
+            Bitmap.createScaledBitmap(bmp, max(1, (bmp.width * k).toInt()), max(1, (bmp.height * k).toInt()), true)
+                .also { if (it !== bmp) bmp.recycle() }
+        } else bmp
     } catch (e: Exception) {
-        Log.e(TAG, "Could not load layer $path", e)
+        Diagnostics.error(context, TAG, "Could not load layer ${File(path).name}", e)
         null
     }
 
@@ -566,6 +634,8 @@ class ParallaxRenderer(
 
         /** Cap texture size to keep memory reasonable on big-screen phones. */
         private const val MAX_TEXTURE_SIDE = 2048
+        private const val MIN_TEXTURE_SIDE = 720
+        private const val DEPTH_TEXTURE_SIDE = 768
 
         private const val CLOCK_MAX_WIDTH = 1080
 
