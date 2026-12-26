@@ -205,7 +205,7 @@ fun PhotoScreen(state: AppState, onSceneReady: () -> Unit) {
                 Text(text, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
-        Section(note = if (state.depth.isModelReady) "3D model downloaded." else "Needs a one-time 66 MB download (MiDaS, from GitHub). Without it you still get the subject-in-front effect.") {
+        Section(note = if (state.depth.isModelReady) "3D model downloaded." else if (state.depth.hasOutdatedModel) "A better 3D model is available: a one-time 51 MB download (Depth Anything V2, from GitHub)." else "Needs a one-time 51 MB download (Depth Anything V2, from GitHub). Without it you still get the subject-in-front effect.") {
             SwitchRow("3D depth for my photos", use3d, subtitle = "Every part of the picture moves by its own depth") { v ->
                 use3d = v
                 state.settings.use3dDepth = v
@@ -217,7 +217,7 @@ fun PhotoScreen(state: AppState, onSceneReady: () -> Unit) {
         AlertDialog(
             onDismissRequest = { askDownload = null },
             title = { Text("Download 3D depth model?") },
-            text = { Text("For full 3D, the app needs a depth model (MiDaS, 66 MB, downloaded once from GitHub). Without it, your photo still gets the subject-in-front effect.") },
+            text = { Text("For full 3D, the app needs a depth model (Depth Anything V2, 51 MB, downloaded once from GitHub). Without it, your photo still gets the subject-in-front effect.") },
             confirmButton = {
                 TextButton(onClick = {
                     askDownload = null
@@ -291,7 +291,7 @@ fun SettingsScreen(state: AppState) {
             val saver = remember(tick) { context.getSystemService(PowerManager::class.java).isPowerSaveMode }
             Button(onClick = { setAsWallpaper(context) }, modifier = Modifier.fillMaxWidth()) { Text("Set as wallpaper") }
             Spacer(Modifier.height(8.dp))
-            InfoLine("3D depth model", if (modelReady) "Downloaded (66 MB)" else "Not downloaded")
+            InfoLine("3D depth model", if (modelReady) "Downloaded (51 MB)" else "Not downloaded")
             if (modelReady) {
                 OutlinedButton(onClick = { state.deleteModel(); changed() }) { Text("Delete model") }
             } else {
@@ -336,7 +336,7 @@ fun SettingsScreen(state: AppState) {
                             "Big Shoulders Display, Archivo Black, Rubik Mono One, Orbitron, Michroma, Audiowide, " +
                             "Major Mono Display, VT323, Monoton, Righteous, Playfair Display, Pacifico. " +
                             "Licence texts are included in the app (assets/fonts/licenses).\n\n" +
-                            "MiDaS v2.1 small depth model: MIT License, Intel ISL (downloaded on request).\n\n" +
+                            "Depth Anything V2 Small depth model: Apache License 2.0, the Depth Anything authors (downloaded on request).\n\n" +
                             "TensorFlow Lite, AndroidX and Jetpack Compose: Apache License 2.0.\n\n" +
                             "ML Kit subject segmentation: Google APIs Terms of Service.",
                         fontSize = 14.sp,

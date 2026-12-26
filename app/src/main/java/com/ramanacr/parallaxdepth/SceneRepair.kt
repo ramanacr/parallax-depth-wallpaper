@@ -21,7 +21,7 @@ object SceneRepair {
     private const val TAG = "SceneRepair"
 
     /** Blocking; call off the main thread. Returns how many scenes were repaired. */
-    fun run(context: Context, depth: DepthEstimator?): Int {
+    fun run(context: Context, depth: DepthEstimator?, use3d: Boolean = false): Int {
         val store = SceneStore(context)
         var repaired = 0
         var builder: SceneBuilder? = null
@@ -31,10 +31,13 @@ object SceneRepair {
             if (entry.canEditCut) {
                 val dir = entry.folder!!
                 if (File(dir, SceneStore.cutMarker(SceneBuilder.CUT_VERSION)).exists()) continue
+                // A scene with 3D depth waits until the depth model is there, so it keeps its depth.
+                val wantsDepth = entry.depth != null || use3d
+                if (wantsDepth && depth?.isModelReady != true) continue
                 runCatching {
                     val photo = SceneBuilder.decodeOriginal(dir) ?: return@runCatching
                     val b = builder ?: SceneBuilder(context).also { builder = it }
-                    b.recutBlocking(dir, photo, depth?.takeIf { it.isModelReady && entry.depth != null })
+                    b.recutBlocking(dir, photo, depth?.takeIf { it.isModelReady && wantsDepth })
                     repaired++
                 }.onFailure { Log.w(TAG, "Couldn't redo the cut of ${entry.id}", it) }
                 continue

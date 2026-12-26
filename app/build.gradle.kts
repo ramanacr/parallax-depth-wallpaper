@@ -25,8 +25,8 @@ android {
         minSdk = 26
         // Google Play requires API 36 for new apps and updates from 31 Aug 2026.
         targetSdk = 36
-        versionCode = 9
-        versionName = "2.3.0"
+        versionCode = 10
+        versionName = "2.4.0"
     }
 
     signingConfigs {
@@ -93,7 +93,8 @@ dependencies {
     // On-device subject cut-out for the user's own photos (model delivered by Google Play services).
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     // On-device depth maps (MiDaS v2.1 small; the model is downloaded on first use).
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    // LiteRT: the TensorFlow Lite runtime under its new name (same org.tensorflow.lite API).
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
 
     // UI: Jetpack Compose (Material 3).
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

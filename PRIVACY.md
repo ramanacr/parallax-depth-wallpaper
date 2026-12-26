@@ -19,7 +19,7 @@ The app has no sign-in, no ads and no analytics of its own. The developer does n
 
 **Google ML Kit subject segmentation (part of Google Play services).** This finds the subject in your photo on the device. Google Play services downloads the ML Kit model. As described in [Google's ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure), the ML Kit SDK collects diagnostic and usage data such as device information, app information and performance metrics. This data is encrypted in transit and is not shared with third parties. Your photo is not part of this data. Google's own [privacy policy](https://policies.google.com/privacy) applies.
 
-**Depth model download from GitHub (optional).** If you turn on **3D depth for my photos** and agree to the download, the app fetches the MiDaS depth model (about 66 MB) once from github.com. As with any download, GitHub receives your device's IP address and request details; [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies. No photo or personal data is sent.
+**Depth model download from GitHub (optional).** If you turn on **3D depth for my photos** and agree to the download, the app fetches the Depth Anything V2 depth model (about 51 MB) once from GitHub (raw.githubusercontent.com). As with any download, GitHub receives your device's IP address and request details; [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies. No photo or personal data is sent.
 
 ## Permissions
 

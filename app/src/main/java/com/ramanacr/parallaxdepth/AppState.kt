@@ -44,13 +44,16 @@ class AppState(context: Context) {
     init {
         settings.applyTo(renderer)
         // Scenes made before 2.0.1 may have black areas behind the subject: refill them once.
-        worker.execute {
-            val repaired = SceneRepair.run(appContext, depth)
-            if (repaired > 0) main.post {
-                // Tell the running wallpaper too (it listens to settings changes).
-                settings.prefs.edit().putLong(WallpaperSettings.KEY_SCENES_REPAIRED, System.currentTimeMillis()).apply()
-                reload()
-            }
+        worker.execute { repairScenes() }
+    }
+
+    /** Brings saved scenes up to date (worker thread); tells the wallpaper if any changed. */
+    private fun repairScenes() {
+        val repaired = SceneRepair.run(appContext, depth, settings.use3dDepth)
+        if (repaired > 0) main.post {
+            // Tell the running wallpaper too (it listens to settings changes).
+            settings.prefs.edit().putLong(WallpaperSettings.KEY_SCENES_REPAIRED, System.currentTimeMillis()).apply()
+            reload()
         }
     }
 
@@ -158,6 +161,11 @@ class AppState(context: Context) {
         worker.execute {
             val result = runCatching {
                 depth.download { pct -> main.post { busy = "Downloading 3D model… $pct%" } }
+            }
+            // Redo the depth of saved scenes with the new model.
+            if (result.isSuccess) {
+                main.post { busy = "Updating 3D of your wallpapers…" }
+                runCatching { repairScenes() }
             }
             main.post {
                 busy = null
