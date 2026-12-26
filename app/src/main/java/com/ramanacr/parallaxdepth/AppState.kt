@@ -31,6 +31,8 @@ class AppState(context: Context) {
     var spec by mutableStateOf(settings.clockSpec)
         private set
     var intensity by mutableIntStateOf(settings.intensity)
+    var focus by mutableIntStateOf(settings.focus)
+        private set
         private set
     var currentScene by mutableStateOf(settings.currentScene)
         private set
@@ -64,6 +66,13 @@ class AppState(context: Context) {
         if (next == spec) return
         spec = next
         settings.clockSpec = next
+        settings.saveSceneSettings()
+        settings.applyTo(renderer)
+    }
+
+    fun updateFocus(value: Int) {
+        focus = value
+        settings.focus = value
         settings.saveSceneSettings()
         settings.applyTo(renderer)
     }
@@ -121,6 +130,7 @@ class AppState(context: Context) {
     fun reload() {
         spec = settings.clockSpec
         intensity = settings.intensity
+        focus = settings.focus
         currentScene = settings.currentScene
         scenesVersion++
         settings.applyTo(renderer)

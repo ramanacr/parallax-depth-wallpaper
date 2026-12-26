@@ -25,6 +25,14 @@ class WallpaperSettings(context: Context) {
         set(value) = prefs.edit().putInt(KEY_INTENSITY, value.coerceIn(0, 100)).apply()
 
     /**
+     * 0..100: the pivot (point of view) depth that stays still while tilting, 0 = farthest,
+     * 100 = nearest. Nearer layers move one way, farther ones the other.
+     */
+    var focus: Int
+        get() = prefs.getInt(KEY_FOCUS, DEFAULT_FOCUS)
+        set(value) = prefs.edit().putInt(KEY_FOCUS, value.coerceIn(0, 100)).apply()
+
+    /**
      * Everything the Studio edits about the clock and date, for the current scene.
      * Scenes saved by 1.0.0 have separate keys instead; they are converted on read.
      */
@@ -213,6 +221,7 @@ class WallpaperSettings(context: Context) {
     /** Pushes the current values into a renderer. */
     fun applyTo(renderer: ParallaxRenderer) {
         renderer.intensity = intensity / 100f
+        renderer.focus = focus / 100f
         renderer.smoothing = smoothing / 100f
         renderer.pageScrollEnabled = pageScroll
         renderer.unlockZoomEnabled = unlockZoom
@@ -233,6 +242,8 @@ class WallpaperSettings(context: Context) {
         private const val FILE = "wallpaper_settings"
         const val KEY_SCENE = "scene"
         const val KEY_INTENSITY = "intensity"
+        const val KEY_FOCUS = "focus"
+        const val DEFAULT_FOCUS = 40
         const val KEY_SMOOTHING = "smoothing"
         const val KEY_PAGE_SCROLL = "page_scroll"
         const val KEY_SHOW_CLOCK = "show_clock"
@@ -268,7 +279,7 @@ class WallpaperSettings(context: Context) {
 
         /** Saved per scene. The 1.0.0 clock keys are listed so old scenes still convert. */
         private val PER_SCENE_KEYS = listOf(
-            KEY_INTENSITY, KEY_CLOCK_SPEC, KEY_BRIGHT,
+            KEY_INTENSITY, KEY_FOCUS, KEY_CLOCK_SPEC, KEY_BRIGHT,
             KEY_SHOW_CLOCK, KEY_SUBJECT_IN_FRONT, KEY_CLOCK_TYPE, KEY_CLOCK_FONT, KEY_CLOCK_COLOR,
             KEY_CLOCK_POSITION, KEY_CLOCK_X, KEY_CLOCK_SIZE,
         )

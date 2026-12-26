@@ -232,7 +232,21 @@ private fun BasicsTab(state: AppState) {
             state.updateIntensity((v * 100).roundToInt())
         }
     }
+    Section(note = "The depth that stays still while you tilt (point of view). Nearer parts move one way, farther parts the other. Saved for this picture.") {
+        val presets = listOf(0 to "Background still", WallpaperSettings.DEFAULT_FOCUS to "Balanced", 100 to "Subject still")
+        ChipRow("Pivot", presets, presets.firstOrNull { it.first == state.focus }, { it.second }) { p -> state.updateFocus(p.first) }
+        SliderRow("Pivot depth", state.focus / 100f, 0f..1f, WallpaperSettings.DEFAULT_FOCUS / 100f, ::pivotLabel) { v ->
+            state.updateFocus((v * 100).roundToInt())
+        }
+    }
     Hint("Tip: drag the time or the date on the preview to move it.")
+}
+
+/** Pivot slider value: which end stays still, or the depth in between. */
+private fun pivotLabel(v: Float): String = when {
+    v <= 0.05f -> "Background"
+    v >= 0.95f -> "Subject"
+    else -> "${(v * 100).roundToInt()}%"
 }
 
 @Composable

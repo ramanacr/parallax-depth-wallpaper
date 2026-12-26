@@ -53,6 +53,8 @@ class ParallaxRenderer(
 
     // Settings, written from the UI thread and read on the GL thread.
     @Volatile var intensity = 0.6f
+    /** Pivot depth (point of view) that stays still: 0 = farthest, 1 = nearest. */
+    @Volatile var focus = DEFAULT_FOCUS
     @Volatile var smoothing = 0.75f
     @Volatile var pageScrollEnabled = true
 
@@ -317,7 +319,7 @@ class ParallaxRenderer(
             sx = 1f; sy = screenAspect / l.aspect
         }
         // Enough zoom for the farthest-moving pixel (depth 0 or 1 vs the focus).
-        val reach = max(FOCUS_DEPTH, 1f - FOCUS_DEPTH) * (MAX_SHIFT + PAGE_SHIFT / 2f)
+        val reach = max(focus, 1f - focus) * (MAX_SHIFT + PAGE_SHIFT / 2f)
         sx *= (1f + reach) * globalZoom
         sy *= (1f + reach) * globalZoom
 
@@ -331,7 +333,7 @@ class ParallaxRenderer(
         GLES20.glUniform2f(dOffset, 0f, 0f)
         // Clip units -> texture units (texture v runs downwards).
         GLES20.glUniform2f(dShift, -cx / (2f * sx), cy / (2f * sy))
-        GLES20.glUniform1f(dFocus, FOCUS_DEPTH)
+        GLES20.glUniform1f(dFocus, focus)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, l.depthTexture)
         GLES20.glUniform1i(dDepth, 1)
@@ -344,7 +346,7 @@ class ParallaxRenderer(
 
     /** A clock strip: full width, top..top+height, moving with the clock's depth. */
     private fun drawClock(strip: ClockTex) {
-        val parallax = CLOCK_DEPTH - FOCUS_DEPTH
+        val parallax = CLOCK_DEPTH - focus
         val zoom = (1f + abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)) * globalZoom
         val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
         val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
@@ -359,7 +361,7 @@ class ParallaxRenderer(
 
     private fun drawQuad(texture: Int, aspect: Float, depth: Float) {
         // Signed distance from the focus plane decides direction and amount.
-        val parallax = depth - FOCUS_DEPTH
+        val parallax = depth - focus
         val reach = abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)
 
         // Cover the screen, then zoom just enough that edges never show.
@@ -554,7 +556,7 @@ class ParallaxRenderer(
         const val CLOCK_DEPTH = 0.7f
 
         /** Depth that stays still; nearer layers move one way, farther the other. */
-        private const val FOCUS_DEPTH = 0.4f
+        const val DEFAULT_FOCUS = 0.4f
 
         /** Largest tilt shift for a layer 1.0 away from the focus, in clip units (2 = screen width). */
         private const val MAX_SHIFT = 0.12f
