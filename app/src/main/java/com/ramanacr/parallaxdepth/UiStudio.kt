@@ -234,7 +234,8 @@ private fun BasicsTab(state: AppState) {
     }
     Section(note = "The depth that stays still while you tilt (point of view). Nearer parts move one way, farther parts the other. Saved for this picture.") {
         val presets = listOf(0 to "Background still", WallpaperSettings.DEFAULT_FOCUS to "Balanced", 100 to "Subject still")
-        ChipRow("Pivot", presets, presets.firstOrNull { it.first == state.focus }, { it.second }) { p -> state.updateFocus(p.first) }
+        val chosen: Pair<Int, String>? = presets.firstOrNull { it.first == state.focus }
+        ChipRow<Pair<Int, String>?>("Pivot", presets, chosen, { it?.second ?: "" }) { p -> p?.let { state.updateFocus(it.first) } }
         SliderRow("Pivot depth", state.focus / 100f, 0f..1f, WallpaperSettings.DEFAULT_FOCUS / 100f, ::pivotLabel) { v ->
             state.updateFocus((v * 100).roundToInt())
         }

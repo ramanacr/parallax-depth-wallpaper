@@ -31,8 +31,8 @@ class AppState(context: Context) {
     var spec by mutableStateOf(settings.clockSpec)
         private set
     var intensity by mutableIntStateOf(settings.intensity)
-    var focus by mutableIntStateOf(settings.focus)
         private set
+    var focus by mutableIntStateOf(settings.focus)
         private set
     var currentScene by mutableStateOf(settings.currentScene)
         private set
