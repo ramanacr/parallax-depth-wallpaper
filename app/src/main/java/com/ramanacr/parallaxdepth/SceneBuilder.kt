@@ -9,9 +9,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -19,7 +16,7 @@ import kotlin.math.roundToInt
 
 /**
  * Turns one of the user's photos into wallpaper layers:
- *  - finds the main subject on-device (ML Kit subject segmentation),
+ *  - finds the main subject on-device ([SubjectFinder]: ML Kit in the Play build, U²-Net-P in the F-Droid build),
  *  - fills the hole it leaves in the background, so nothing doubles when the layers move,
  *  - places the clock so the subject overlaps the digits, and picks light or dark text.
  */
@@ -40,6 +37,7 @@ class SceneBuilder(context: Context) {
 
     private val appContext = context.applicationContext
     private val store = SceneStore(appContext)
+    private val finder = SubjectFinder(appContext)
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -54,19 +52,10 @@ class SceneBuilder(context: Context) {
                 return@execute
             }
 
-            val segmenter = SubjectSegmentation.getClient(
-                SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
-            )
-            segmenter.process(InputImage.fromBitmap(photo, 0))
-                .addOnSuccessListener(worker) { result ->
-                    finish(photo, result.foregroundBitmap, depth, null, done)
-                }
-                .addOnFailureListener(worker) { e ->
-                    // Usually the model is still downloading on first use.
-                    Log.w(TAG, "Subject segmentation failed", e)
-                    finish(photo, null, depth, "Couldn't find the subject yet (the model may still be downloading). Showing the clock on top; try again in a minute.", done)
-                }
-                .addOnCompleteListener(worker) { segmenter.close() }
+            finder.find(photo, worker) { foreground, error ->
+                if (error != null) Log.w(TAG, "Subject segmentation failed", error)
+                finish(photo, foreground, depth, if (error != null) SubjectFinder.FAILED_NOTE else null, done)
+            }
         }
     }
 

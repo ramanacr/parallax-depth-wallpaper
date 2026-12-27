@@ -6,7 +6,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Improves the subject cut-out from ML Kit before the scene is saved.
+ * Improves the subject cut-out from [SubjectFinder] before the scene is saved.
  *
  * The segmenter returns a silhouette. For solid subjects that is fine, but for
  * thin or glowing ones (a neon outline, a lamp, a wire, a halo of light) it

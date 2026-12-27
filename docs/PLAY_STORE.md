@@ -74,13 +74,13 @@ Draft answers. You are responsible for the final answers; check them against [ML
    keyAlias=upload
    keyPassword=…
    ```
-   and run `./gradlew bundleRelease`, **or** add the repository secrets `SIGNING_KEYSTORE_BASE64` (from `base64 -w0 upload.jks`), `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`, and download `app-release-bundle` from the GitHub Actions run.
-3. In Play Console, create the app, enrol in **Play App Signing**, and upload `app-release.aab` to **Internal testing** first.
+   and run `./gradlew bundlePlayRelease`, **or** add the repository secrets `SIGNING_KEYSTORE_BASE64` (from `base64 -w0 upload.jks`), `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`, and download `app-release-bundle` from the GitHub Actions run.
+3. In Play Console, create the app, enrol in **Play App Signing**, and upload `app-play-release.aab` to **Internal testing** first.
 4. If your Play Console account is a **personal account created after 13 November 2023**, you must first run a **closed test with at least 12 testers opted in for 14 days in a row** before you can apply for production access. Organization accounts and older personal accounts skip this. The app can go to that closed test straight after internal testing.
 
 ## 6. Sponsor link
 
-The in-app "Sponsor development" link appears only in GitHub (debug) builds (`BuildConfig.SHOW_SPONSOR`). Google Play's Payments policy limits in-app links to payment methods outside Play billing, so the Play build leaves it out. The GitHub repo shows a Sponsor button through `.github/FUNDING.yml`.
+The in-app "Sponsor development" link appears only in GitHub (debug) and F-Droid builds (`BuildConfig.SHOW_SPONSOR`). Google Play's Payments policy limits in-app links to payment methods outside Play billing, so the Play build leaves it out. The GitHub repo shows a Sponsor button through `.github/FUNDING.yml`.
 
 ## 7. Pre-launch checklist
 
