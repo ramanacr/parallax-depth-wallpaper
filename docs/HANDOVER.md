@@ -1,4 +1,4 @@
-# Handover: Parallax Depth (as of 2.6.1, 27 Dec 2026)
+# Handover: Parallax Depth (as of 2.7.0, 27 Dec 2026)
 
 Written for the next Claude session working on this repo. Read this first, then `README.md`,
 `docs/STUDIO_SPEC.md` and `docs/DEPTH_BENCHMARK.md`.
@@ -27,6 +27,10 @@ photo into a 3D parallax scene with a clock between the layers:
   out). User can correct with the **cut-out editor** (`CutEditorActivity`, Erase/Restore brush,
   edits stored in `edits.png`). Originals are kept per scene so cuts are redone when
   `SceneBuilder.CUT_VERSION` rises (`SceneRepair`).
+- **Magic lasso and own layers (2.7):** `MagicLasso` is a graph cut (GrabCut style, own max-flow) on a
+  small grid, then again along the edge on a larger one; the automatic matte is used as a hint except
+  in Restore. `OwnLayers` divides the cut-out between up to 3 user layers (`own{k}_mask.png`,
+  `own{k}.png`, depths in `own.txt`) and the subject, and continues each a little behind the nearer ones.
 - **Depth:** Depth Anything V2 Small (Apache-2.0), TFLite fp16, 364×364, downloaded on request
   from the `models` branch (raw.githubusercontent.com). Chosen by benchmark against Apple
   Depth Pro and NYU Depth V2 (`docs/DEPTH_BENCHMARK.md`, scripts in `tools/depth-model/`).
@@ -63,6 +67,7 @@ settings UI, the bulb scene (old cut, then 2.1 cut with ring breaks, fixed in 2.
 
 Not yet confirmed on a phone (only CI + desktop emulation):
 - 2.1 cut-out editor (gestures, save, re-cut)
+- 2.7 magic lasso and own layers
 - 2.1.1 cut growth, 2.3 depth planes, 2.4 new depth model download + LiteRT on device
 - 2.5 pivot, 2.6 memory guard, Diagnostics, live effects
 - 2.0.3 auto wallpaper "every unlock" fix (owner reported it broken before; no answer since)
@@ -74,7 +79,7 @@ Not yet confirmed on a phone (only CI + desktop emulation):
    `gl_PointSize` limits on their GPU (rain streaks/dust are large points) and battery use of
    continuous frames while an effect is on (consider capping effects at 30 fps).
 2. **F-Droid:** the build and recipe are ready, see `docs/FDROID.md`. Waiting on the owner for
-   screenshots, the signing decision, the `v2.6.1` tag and the 6-month rule (about 21 June 2027).
+   screenshots, the signing decision, the `v2.7.0` tag and the 6-month rule (about 21 June 2027).
 3. **Play Store closed testing** (owner action): signing secrets, upload AAB, 12 testers for
    14 days. Offered to write the store listing and tester invite.
 4. Next roadmap: info on the clock layer (weather, battery, next event); better fill behind

@@ -1,0 +1,3 @@
+- Magic lasso in Edit cut-out: draw a loose loop around something to erase or restore it. It snaps to the edges.
+- Your own layers: put up to three things in layers of their own, each with its own depth, behind or in front of the clock and the subject.
+- Fixed dark text on dark in Edit cut-out.

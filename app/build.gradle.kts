@@ -25,8 +25,8 @@ android {
         minSdk = 26
         // Google Play requires API 36 for new apps and updates from 31 Aug 2026.
         targetSdk = 36
-        versionCode = 13
-        versionName = "2.6.1"
+        versionCode = 14
+        versionName = "2.7.0"
     }
 
     signingConfigs {

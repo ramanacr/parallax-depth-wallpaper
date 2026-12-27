@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
  *   scenes/<id>/thumb.jpg  gallery thumbnail
  *   scenes/<id>/original.jpg, seg.png  the photo and the segmenter's matte (2.1+), so the cut can be redone
  *   scenes/<id>/matte.png  automatic matte before the user's edits; edits.png  the user's brush strokes
+ *   scenes/<id>/own{k}.png, own{k}_mask.png, own.txt  layers the user made (2.7+), what they marked, and their depths
  * The built-in sample is the scene [SAMPLE] and lives in the APK's assets.
  */
 class SceneStore(context: Context) {
@@ -70,6 +71,12 @@ class SceneStore(context: Context) {
                     add(Layer(img.absolutePath, order, isFile = true, depthMapPath = dep.absolutePath, version = img.lastModified()))
                 }
             }
+            readOwnDepths(dir).forEachIndexed { k, depth ->
+                val img = File(dir, ownImage(k))
+                if (img.exists()) {
+                    add(Layer(img.absolutePath, OwnLayers.order(depth), isFile = true, version = img.lastModified(), move = depth))
+                }
+            }
             entry.front?.let { add(Layer(it.absolutePath, 1.0f, isFile = true, version = it.lastModified())) }
         }
     }
@@ -103,6 +110,18 @@ class SceneStore(context: Context) {
             File(dir, PLANES).delete()
             for (k in 1..4) { File(dir, planeImage(k)).delete(); File(dir, planeDepth(k)).delete() }
         }
+
+        /** The user's own layer k (k ≥ 0): its picture and what the user marked. */
+        fun ownImage(k: Int) = "own$k.png"
+        fun ownMask(k: Int) = "own${k}_mask.png"
+        private const val OWN = "own.txt"
+
+        fun writeOwnDepths(dir: File, depths: List<Float>) {
+            if (depths.isEmpty()) File(dir, OWN).delete() else File(dir, OWN).writeText(depths.joinToString(","))
+        }
+
+        fun readOwnDepths(dir: File): List<Float> =
+            File(dir, OWN).takeIf { it.exists() }?.readText()?.split(',')?.mapNotNull { it.trim().toFloatOrNull() } ?: emptyList()
 
         /** Marks a cut made with the current [SceneBuilder.CUT_VERSION]; older ones are redone. */
         fun cutMarker(version: Int) = "cut_v$version"

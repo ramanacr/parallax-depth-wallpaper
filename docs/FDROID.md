@@ -16,15 +16,15 @@ The F-Droid build is the `fdroid` flavour (`./gradlew assembleFdroidRelease`). I
     With the signing secrets set (see [PLAY_STORE.md](PLAY_STORE.md)), the `app-fdroid-release` artifact of a GitHub Actions run is that signed APK.
 - [ ] **Tag the release** on `main`, once the F-Droid build is merged:
   ```bash
-  git tag v2.6.1
-  git push origin v2.6.1
+  git tag v2.7.0
+  git push origin v2.7.0
   ```
 
 ## Submitting
 
 1. Make a free account on [GitLab](https://gitlab.com) and fork [fdroiddata](https://gitlab.com/fdroid/fdroiddata). Keep the fork public.
 2. In the fork, make a branch called `com.ramanacr.parallaxdepth`.
-3. Copy [`fdroid/com.ramanacr.parallaxdepth.yml`](fdroid/com.ramanacr.parallaxdepth.yml) to `metadata/com.ramanacr.parallaxdepth.yml`. Replace the zeros after `commit:` with the full commit hash of the tag (`git rev-parse v2.6.1^{commit}`).
+3. Copy [`fdroid/com.ramanacr.parallaxdepth.yml`](fdroid/com.ramanacr.parallaxdepth.yml) to `metadata/com.ramanacr.parallaxdepth.yml`. Replace the zeros after `commit:` with the full commit hash of the tag (`git rev-parse v2.7.0^{commit}`).
 4. Wait for the fork's pipeline to pass, then open a merge request titled **New app: Parallax Depth**. Fill in the template, with the text below for the summary.
 5. Answer the reviewers' questions there. After the app is accepted, F-Droid finds new versions from the tags by itself.
 

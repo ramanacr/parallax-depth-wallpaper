@@ -33,6 +33,8 @@ data class Layer(
     val depthMapPath: String? = null,
     /** Changes when the file is rewritten, so the scene reloads. */
     val version: Long = 0L,
+    /** How far it moves (0..1.2), when that differs from its place in the drawing order. */
+    val move: Float = depth,
 )
 
 /**
@@ -181,6 +183,7 @@ class ParallaxRenderer(
         val depthTexture: Int = 0,
         val colors: ColorGrid? = null,
         val bytes: Long = 0,
+        val move: Float = depth,
     )
 
     /** A coarse colour map of a layer, for picking clock colours and effects. */
@@ -332,7 +335,7 @@ class ParallaxRenderer(
                 backDone = true
             }
             particlesUpTo(l.depth)
-            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.depth)
+            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.move)
         }
         if (!backDone) { particlesUpTo(CLOCK_DEPTH); drawClock(clockBack) }
         if (shown && clockFront.present) drawClock(clockFront)
@@ -627,7 +630,7 @@ class ParallaxRenderer(
                 map.recycle()
             }
         }
-        return LayerGl(layer.depth, texture, aspect, depthTexture, colors, bytes)
+        return LayerGl(layer.depth, texture, aspect, depthTexture, colors, bytes, layer.move)
     }
 
     private fun colorGrid(bmp: Bitmap): ColorGrid {

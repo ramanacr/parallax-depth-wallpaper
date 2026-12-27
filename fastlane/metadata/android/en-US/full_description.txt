@@ -2,7 +2,8 @@ Parallax Depth turns your pictures into a live wallpaper that moves in 3D as you
 
 <ul>
 <li><b>3D from any photo:</b> near things move more than far ones.</li>
-<li><b>Clock behind the subject:</b> the subject is cut out on your phone, and you can fix the cut with a brush.</li>
+<li><b>Clock behind the subject:</b> the subject is cut out on your phone, and you can fix the cut with a brush or a magic lasso that snaps to edges.</li>
+<li><b>Your own layers:</b> loop around things in the photo to give each its own depth.</li>
 <li><b>Two clock styles:</b> a digital clock, or an airport split-flap board that really flips.</li>
 <li><b>Studio:</b> 8 time formats, about 100 open-licensed fonts, gradients, strokes, shadows and transforms. The date is styled on its own.</li>
 <li><b>Live effects:</b> snow, rain, fireflies, light dust or petals between the layers.</li>
