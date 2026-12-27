@@ -1,4 +1,4 @@
-# Handover: Parallax Depth (as of 2.6.0, 27 Dec 2026)
+# Handover: Parallax Depth (as of 2.6.1, 27 Dec 2026)
 
 Written for the next Claude session working on this repo. Read this first, then `README.md`,
 `docs/STUDIO_SPEC.md` and `docs/DEPTH_BENCHMARK.md`.
@@ -22,7 +22,7 @@ Written for the next Claude session working on this repo. Read this first, then 
 An Android live wallpaper (Kotlin, minSdk 26, target/compile 36, Jetpack Compose UI) that turns a
 photo into a 3D parallax scene with a clock between the layers:
 
-- **Cut-out:** ML Kit subject segmentation, then `MatteRefine` (difference matting against a
+- **Cut-out:** `SubjectFinder` (ML Kit in the `play` flavour, bundled U²-Net-P in the `fdroid` flavour), then `MatteRefine` (difference matting against a
   clean plate, grows along the subject by colour, recovers glow colour, see/through areas drop
   out). User can correct with the **cut-out editor** (`CutEditorActivity`, Erase/Restore brush,
   edits stored in `edits.png`). Originals are kept per scene so cuts are redone when
@@ -43,12 +43,12 @@ photo into a 3D parallax scene with a clock between the layers:
   95 bundled OFL fonts (Latin subsets) + 5 system fonts with categories, favourites and recents
   (`FontCatalog`), stacked HH/MM and HH/MM/SS with line spacing.
 - **Other:** auto wallpaper rotation from favourites (lock/unlock tracked by the engine itself),
-  Diagnostics in Settings with "Copy report", GitHub Sponsors link in debug builds only
+  Diagnostics in Settings with "Copy report", GitHub Sponsors link in debug and F-Droid builds only
   (`BuildConfig.SHOW_SPONSOR`, Play payments policy).
 
 ## Build and CI
 
-- `.github/workflows/build.yml`: `assembleDebug testDebugUnitTest bundleRelease`; compile errors
+- `.github/workflows/build.yml`: builds and tests both flavours (`play`, `fdroid`); compile errors
   become `::error::` annotations readable from the public API. `tools/ci-wait.sh` waits for the
   run of the current commit and prints them.
 - Release signing comes from secrets (`SIGNING_KEYSTORE_BASE64` etc., see `docs/PLAY_STORE.md`);
@@ -73,9 +73,11 @@ Not yet confirmed on a phone (only CI + desktop emulation):
    editor, live effects and a tilted depth-plane scene; fix what shows up. Watch for
    `gl_PointSize` limits on their GPU (rain streaks/dust are large points) and battery use of
    continuous frames while an effect is on (consider capping effects at 30 fps).
-2. **Play Store closed testing** (owner action): signing secrets, upload AAB, 12 testers for
+2. **F-Droid:** the build and recipe are ready, see `docs/FDROID.md`. Waiting on the owner for
+   screenshots, the signing decision, the `v2.6.1` tag and the 6-month rule (about 21 June 2027).
+3. **Play Store closed testing** (owner action): signing secrets, upload AAB, 12 testers for
    14 days. Offered to write the store listing and tester invite.
-3. Next roadmap: info on the clock layer (weather, battery, next event); better fill behind
+4. Next roadmap: info on the clock layer (weather, battery, next event); better fill behind
    moving layers (small inpainting model, check licence); share/import wallpaper packs;
    living photos from short video; separate home/lock wallpapers and schedules.
 
