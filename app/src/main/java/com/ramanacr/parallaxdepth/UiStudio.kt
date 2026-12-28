@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -167,7 +168,9 @@ fun LivePreview(state: AppState, modifier: Modifier) {
     var view by remember { mutableStateOf<GLSurfaceView?>(null) }
 
     AndroidView(
-        modifier = modifier,
+        // On Android 11 and older a surface view clears all of the canvas it is drawn on, not only
+        // its own place: without the clip, everything drawn before it (the header) disappears.
+        modifier = modifier.clipToBounds(),
         factory = { ctx ->
             PreviewSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)

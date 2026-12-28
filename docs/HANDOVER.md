@@ -79,9 +79,10 @@ Not yet confirmed on a phone (only CI + desktop emulation):
    `gl_PointSize` limits on their GPU (rain streaks/dust are large points) and battery use of
    continuous frames while an effect is on (consider capping effects at 30 fps).
 2. **F-Droid:** the build and recipe are ready, see `docs/FDROID.md`. Waiting on the owner for
-   screenshots, the signing decision, the `v2.7.0` tag and the 6-month rule (about 21 June 2027).
-3. **Play Store closed testing** (owner action): signing secrets, upload AAB, 12 testers for
-   14 days. Offered to write the store listing and tester invite.
+   the signing decision, the `v2.7.0` tag and the 6-month rule (about 21 June 2027).
+3. **Play Store closed testing:** texts, form answers, invitation and steps are ready in
+   `docs/CLOSED_TEST.md` and `docs/PLAY_STORE.md`. Waiting on the owner for the Play Console
+   account, the upload key secrets and 12 or more testers for 14 days.
 4. Next roadmap: info on the clock layer (weather, battery, next event); better fill behind
    moving layers (small inpainting model, check licence); share/import wallpaper packs;
    living photos from short video; separate home/lock wallpapers and schedules.

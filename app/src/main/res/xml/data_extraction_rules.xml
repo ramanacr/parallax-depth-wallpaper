@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later: scenes hold the user's photos. They stay out of the cloud backup, but go along to a new phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="scenes" />
+        <exclude domain="file" path="models" />
+        <exclude domain="file" path="diagnostics.log" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="models" />
+        <exclude domain="file" path="diagnostics.log" />
+    </device-transfer>
+</data-extraction-rules>

@@ -5,7 +5,7 @@ The F-Droid build is the `fdroid` flavour (`./gradlew assembleFdroidRelease`). I
 ## Before submitting
 
 - [ ] **Age of the project.** F-Droid's [Inclusion Policy](https://f-droid.org/docs/Inclusion_Policy) asks for at least 6 months of public development, unless the app has proven users or the author already maintains apps on F-Droid. This repository went public on 21 December 2026, so without proven users that is about **21 June 2027**.
-- [ ] **Screenshots.** Add 3 to 6 phone screenshots as `fastlane/metadata/android/en-US/images/phoneScreenshots/1.png`, `2.png` and so on. The same ones work for Google Play.
+- [x] **Screenshots.** Four of the built-in scene are in `fastlane/metadata/android/en-US/images/phoneScreenshots/`. Swap in better ones from a phone if you like.
 - [ ] **Signing: decide before the first F-Droid release.** It can't be changed later without users reinstalling the app.
   - *F-Droid signs the app* (the recipe as it is now): nothing to do. The F-Droid app can't update a copy from GitHub or Play, or the other way round.
   - *Your own key, with a [reproducible build](https://f-droid.org/docs/Reproducible_Builds)* (what F-Droid recommends): attach the APK signed with your key to each GitHub release. F-Droid builds the app too, and publishes yours if the two match. Add to the recipe:
