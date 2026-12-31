@@ -94,7 +94,7 @@ object MatteRefine {
         // around it (so it matches the light there, e.g. inside an outline), and keep the
         // real wall, with its texture, everywhere else.
         val reach = dilate(BooleanArray(n) { a2[it] > 0.01f }, w, h, g)
-        return Result(front, plate(photo, reach, w, h), auto == null, matte)
+        return Result(front, texturedPlate(photo, reach, w, h), auto == null, matte)
     }
 
     /**
@@ -204,6 +204,10 @@ object MatteRefine {
         val r1 = (pr + 1f) / (wr + 1f); val r2 = (pg + 1f) / (wg + 1f); val r3 = (pb + 1f) / (wb + 1f)
         return max(r1, max(r2, r3)) - min(r1, min(r2, r3)) < 0.15f
     }
+
+    /** The photo with [unknown] pixels filled with picture like that around them; opaque. */
+    internal fun texturedPlate(photo: IntArray, unknown: BooleanArray, w: Int, h: Int): IntArray =
+        TextureFill.fill(photo, unknown, plate(photo, unknown, w, h), w, h)
 
     /** The photo with [unknown] pixels filled smoothly from the rest; opaque. */
     internal fun plate(photo: IntArray, unknown: BooleanArray, w: Int, h: Int): IntArray {

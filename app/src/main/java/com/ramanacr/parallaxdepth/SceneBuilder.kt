@@ -329,7 +329,7 @@ class SceneBuilder(context: Context) {
 
     companion object {
         /** Bump when the cut gets better: scenes with a kept original are redone once. */
-        const val CUT_VERSION = 6
+        const val CUT_VERSION = 7
 
         /** Saves one byte per pixel as a grey PNG. */
         fun saveGrey(file: File, values: ByteArray, w: Int, h: Int) {

@@ -69,7 +69,7 @@ object DepthLayers {
             } else {
                 // What the nearer planes hide: fill picture and depth from around it.
                 val hidden = MatteRefine.dilate(BooleanArray(n) { cover[k + 1][it] > 0.3f }, w, h, margin)
-                val plate = MatteRefine.plate(back, hidden, w, h)
+                val plate = MatteRefine.texturedPlate(back, hidden, w, h)
                 val grey = IntArray(n) { val v = depth[it].toInt() and 0xFF; OPAQUE or (v shl 16) or (v shl 8) or v }
                 val depthPlate = MatteRefine.plate(grey, hidden, w, h)
                 argb = IntArray(n) { (to8(alpha[it]) shl 24) or (plate[it] and 0xFFFFFF) }
