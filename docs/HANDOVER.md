@@ -29,7 +29,8 @@ photo into a 3D parallax scene with a clock between the layers:
   `SceneBuilder.CUT_VERSION` rises (`SceneRepair`).
 - **Magic lasso and own layers (2.7):** `MagicLasso` is a graph cut (GrabCut style, own max-flow) on a
   small grid, then again along the edge on a larger one; the automatic matte is used as a hint except
-  in Restore. `OwnLayers` divides the cut-out between up to 3 user layers (`own{k}_mask.png`,
+  in Restore. `MagneticLasso` is for touching or look-alike things: the cheapest path along edges near
+  the finger, fixed as the finger moves on. `OwnLayers` divides the cut-out between up to 3 user layers (`own{k}_mask.png`,
   `own{k}.png`, depths in `own.txt`) and the subject, and continues each a little behind the nearer ones.
 - **Gap behind the subject:** `TextureFill` (PatchMatch with voting) copies matching picture into it;
   plain or out-of-focus surroundings keep the smooth `HoleFill`.
@@ -70,7 +71,7 @@ settings UI, the bulb scene (old cut, then 2.1 cut with ring breaks, fixed in 2.
 
 Not yet confirmed on a phone (only CI + desktop emulation):
 - 2.1 cut-out editor (gestures, save, re-cut)
-- 2.7 magic lasso and own layers
+- 2.7 magic lasso, magnetic lasso and own layers
 - 2.1.1 cut growth, 2.3 depth planes, 2.4 new depth model download + LiteRT on device
 - 2.5 pivot, 2.6 memory guard, Diagnostics, live effects
 - 2.0.3 auto wallpaper "every unlock" fix (owner reported it broken before; no answer since)

@@ -99,7 +99,7 @@ base64 -i upload.jks | pbcopy
 | 1 | Make a wallpaper from a photo of a person, and set it on the home and lock screens |
 | 3 | Turn on 3D depth for your photos (a 51 MB download), then tilt the phone |
 | 5 | Studio: change the clock's font and colours, and try the split-flap clock |
-| 7 | Edit cut-out: erase or restore something with the magic lasso |
+| 7 | Edit cut-out: erase or restore something with the magic lasso, and with the magnetic lasso |
 | 9 | Edit cut-out: put something in a layer of its own and change its depth |
 | 11 | Live effects (snow, rain, fireflies), and auto wallpaper with two or more favourites |
 | 14 | Tell me what you liked, what annoyed you, and whether you would keep it |
@@ -109,7 +109,7 @@ base64 -i upload.jks | pbcopy
 1. Which phone do you have?
 2. Did you get a wallpaper you like from your own photo? (yes / after some tries / no)
 3. How good was the cut-out of the person or thing? (1 to 5)
-4. Which parts did you use? (3D depth, Studio, split-flap clock, magic lasso, own layers, live effects, auto wallpaper)
+4. Which parts did you use? (3D depth, Studio, split-flap clock, magic or magnetic lasso, own layers, live effects, auto wallpaper)
 5. Did the app crash, freeze or use a lot of battery? What were you doing?
 6. What is the one thing you would change?
 7. Would you keep using it?

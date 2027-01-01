@@ -13,6 +13,7 @@ A full editor for the clock and date, saved per scene:
 - **Date:** shown or hidden, with its own size, position, rotation, format (6 styles), font, colour and caps.
 - **Edit cut-out (2.1):** in the Studio, paint with **Erase** or **Restore** to fix what the subject finder got wrong (one finger paints, two fingers zoom); glow and edges are still worked out automatically. Each wallpaper keeps its original photo, so its cut is redone automatically whenever the cut gets better, with your edits kept.
 - **Magic lasso (2.7):** in Edit cut-out, draw a loose loop around something and it snaps to its edges, for **Erase** and **Restore**.
+- **Magnetic lasso (2.7):** for things that touch or look alike, trace along the edge yourself and the line sticks to it. An enlarged view shows what your finger covers.
 - **Your own layers (2.7):** put things in up to three layers with the lasso or the brush, each with its own depth: behind the clock, behind the subject or in front of it. What a layer hides is filled in behind it.
 - **App:** Library (scenes and favourites), New (photo to scene), Studio, Settings (clock, animation, auto wallpaper, app and permissions, support), full-screen preview, and reset.
 

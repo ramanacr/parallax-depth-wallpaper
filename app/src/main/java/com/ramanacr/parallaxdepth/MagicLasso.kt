@@ -63,6 +63,17 @@ object MagicLasso {
         return Selection(box, enlarge(cut, fine, w, h), true)
     }
 
+    /** The loop itself as a selection, with a soft edge, for a line that already follows the edges. */
+    fun asDrawn(xs: FloatArray, ys: FloatArray, w: Int, h: Int): Selection {
+        val box = area(xs, ys, w, h)
+        val bw = box.right - box.left
+        val bh = box.bottom - box.top
+        val inside = loop(bw, bh, 1f, FloatArray(xs.size) { xs[it] - box.left }, FloatArray(ys.size) { ys[it] - box.top })
+        val a = FloatArray(inside.size) { if (inside[it]) 1f else 0f }
+        MatteRefine.boxBlur(a, bw, bh, 1)
+        return Selection(box, ByteArray(a.size) { (a[it] * 255f).roundToInt().toByte() }, true)
+    }
+
     private const val COARSE = 30_000
     private const val FINE = 400_000
     private const val ROUNDS = 4
@@ -72,6 +83,8 @@ object MagicLasso {
     private const val COLOUR = 12f
     private const val MIDDLE = 2f
     private const val HINT = 5f
+    /** Width of the strip around the loop that shows the surroundings, against the loop's size. */
+    private const val BESIDE = 0.06f
 
     /** The picture averaged down to at most about [of]'s limit of pixels, as brightness and two colour differences. */
     private class Grid(val w: Int, val h: Int, val step: Float, val c: Array<FloatArray>) {
@@ -100,11 +113,13 @@ object MagicLasso {
     }
 
     /** Which grid pixels are inside the loop (even-odd rule, closed from last point to first). */
-    private fun loop(g: Grid, lx: FloatArray, ly: FloatArray): BooleanArray {
-        val out = BooleanArray(g.w * g.h)
+    private fun loop(g: Grid, lx: FloatArray, ly: FloatArray) = loop(g.w, g.h, g.step, lx, ly)
+
+    private fun loop(w: Int, h: Int, step: Float, lx: FloatArray, ly: FloatArray): BooleanArray {
+        val out = BooleanArray(w * h)
         val cross = FloatArray(lx.size)
-        for (y in 0 until g.h) {
-            val py = (y + 0.5f) * g.step
+        for (y in 0 until h) {
+            val py = (y + 0.5f) * step
             var n = 0
             var j = lx.size - 1
             for (i in lx.indices) {
@@ -114,9 +129,9 @@ object MagicLasso {
             cross.sort(0, n)
             var k = 0
             while (k + 1 < n) {
-                val a = max(0, ceil(cross[k] / g.step - 0.5f).toInt())
-                val b = min(g.w - 1, floor(cross[k + 1] / g.step - 0.5f).toInt())
-                for (x in a..b) out[y * g.w + x] = true
+                val a = max(0, ceil(cross[k] / step - 0.5f).toInt())
+                val b = min(w - 1, floor(cross[k + 1] / step - 0.5f).toInt())
+                for (x in a..b) out[y * w + x] = true
                 k += 2
             }
         }
@@ -154,7 +169,11 @@ object MagicLasso {
         // A hint that nothing in the loop is likely says nothing.
         val hint = hinted?.takeIf { h -> inside.indices.count { inside[it] && h[it] } > total / 20 }
 
-        val outside = BooleanArray(n) { !inside[it] }
+        // Without a hint, only what is right beside the loop shows the surroundings: a cliff a little
+        // farther off must not count against the rock in the loop. With one, all of it does: dark
+        // trees beside dark hair would otherwise weigh more than the hint.
+        val beside = MatteRefine.dilate(inside, g.w, g.h, max(2, (sqrt(total.toFloat()) * BESIDE).roundToInt()))
+        val outside = BooleanArray(n) { !inside[it] && (hint != null || beside[it]) }
         val middle = middle(g, inside)
         // Start from what the hint points at, else from the half of the inside that looks least like the outside.
         val first = Looks(g, inside, outside, hint)
@@ -255,7 +274,7 @@ object MagicLasso {
             sizes += size
         }
         val largest = sizes.max()
-        for (i in sel.indices) if (sel[i] && sizes[label[i]] < largest * 0.04f) sel[i] = false
+        for (i in sel.indices) if (sel[i] && sizes[label[i]] < largest * 0.008f) sel[i] = false
     }
 
     /** The grid's answer at full size, with a soft edge. */

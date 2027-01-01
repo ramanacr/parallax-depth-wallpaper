@@ -16,6 +16,7 @@ Everything needed to publish **Parallax Depth** (`com.ramanacr.parallaxdepth`). 
 > ✦ 3D from any photo: near things move more than far ones. For full depth, the app downloads a depth model (51 MB) once, if you agree.
 > ✦ Clock behind the subject: the subject is cut out on your phone.
 > ✦ Magic lasso: draw a loose loop around something to erase it from the cut-out or bring it back. It snaps to the edges.
+> ✦ Magnetic lasso: trace along an edge and the line sticks to it.
 > ✦ Your own layers: give up to three things in the photo a depth of their own, behind or in front of the clock.
 > ✦ Two clock styles: a digital clock, or an airport split-flap board that really flips.
 > ✦ Studio: 8 time formats, more than 90 fonts, gradients, strokes, shadows and transforms. The date is styled and placed on its own.

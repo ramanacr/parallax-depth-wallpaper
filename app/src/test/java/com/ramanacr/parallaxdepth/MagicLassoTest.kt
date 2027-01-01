@@ -71,6 +71,20 @@ class MagicLassoTest {
         assertEquals(listOf(-30f, -1f, 11f, 200f, 401f, 420f), p.toList())
     }
 
+    @Test
+    fun `something like it farther off does not count against it`() {
+        val rnd = Random(5)
+        fun rock(x: Int, y: Int) = hypot(x - 120f, y - 150f) < 40
+        // The loop's box reaches the cliff, which looks just like the rock, but the loop does not.
+        val photo = IntArray(w * h) { if (rock(it % w, it / w) || it % w - it / w > 60) noisy(150, 110, 70, rnd) else noisy(50, 90, 110, rnd) }
+        val (xs, ys) = circle(120f, 150f, 58f)
+        val sel = select(photo, xs, ys)
+        val mask = BooleanArray(w * h)
+        CutEdits.forSelected(w, sel) { i, s -> if (s > 0.5f) mask[i] = true }
+        val wrong = mask.indices.count { mask[it] != rock(it % w, it / w) }
+        assertTrue("$wrong pixels wrong", sel.snapped && wrong < 250)
+    }
+
     /** A dark-haired head on a bright body before dark trees, beside a pole that is in the cut-out as well. */
     @Test
     fun `the cut-out helps where the thing looks like its surroundings`() {
