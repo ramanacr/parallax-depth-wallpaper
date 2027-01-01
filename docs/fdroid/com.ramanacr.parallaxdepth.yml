@@ -1,0 +1,26 @@
+Categories:
+  - Theming
+  - Wallpaper
+License: MIT
+AuthorName: Ramana Reddy Chamakura
+SourceCode: https://github.com/ramanacr/parallax-depth-wallpaper
+IssueTracker: https://github.com/ramanacr/parallax-depth-wallpaper/issues
+Changelog: https://github.com/ramanacr/parallax-depth-wallpaper/releases
+
+AutoName: Parallax Depth
+
+RepoType: git
+Repo: https://github.com/ramanacr/parallax-depth-wallpaper.git
+
+Builds:
+  - versionName: 2.7.0
+    versionCode: 14
+    commit: 0000000000000000000000000000000000000000
+    subdir: app
+    gradle:
+      - fdroid
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 2.7.0
+CurrentVersionCode: 13

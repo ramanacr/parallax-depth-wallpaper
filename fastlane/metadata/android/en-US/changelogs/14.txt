@@ -1,0 +1,5 @@
+- Magic lasso in Edit cut-out: loop loosely around something to erase or restore it.
+- Magnetic lasso: trace along an edge and the line sticks to it.
+- Your own layers: up to three things, each with its own depth, behind or in front of the clock and the subject.
+- Fixed dark text in Edit cut-out, and the Studio's title and buttons being invisible on Android 11 and older.
+- The gap behind the subject is filled with matching picture, and Subject still no longer shrinks the subject.

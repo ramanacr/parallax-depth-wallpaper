@@ -1,0 +1,3 @@
+First version for F-Droid.
+
+- The subject of a photo is found by U²-Net-P, an open-source model that comes with the app. No Google Play services needed, and it works offline.

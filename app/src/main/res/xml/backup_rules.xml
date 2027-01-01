@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: scenes hold the user's photos, which stay on the phone. The model can be downloaded again. -->
+<full-backup-content>
+    <exclude domain="file" path="scenes" />
+    <exclude domain="file" path="models" />
+    <exclude domain="file" path="diagnostics.log" />
+</full-backup-content>

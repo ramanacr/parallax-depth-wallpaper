@@ -359,7 +359,7 @@ fun SettingsScreen(state: AppState) {
                             "Licence texts are included in the app (assets/fonts/licenses).\n\n" +
                             "Depth Anything V2 Small depth model: Apache License 2.0, the Depth Anything authors (downloaded on request).\n\n" +
                             "TensorFlow Lite, AndroidX and Jetpack Compose: Apache License 2.0.\n\n" +
-                            "ML Kit subject segmentation: Google APIs Terms of Service.",
+                            SubjectFinder.LICENCE,
                         fontSize = 14.sp,
                     )
                 }

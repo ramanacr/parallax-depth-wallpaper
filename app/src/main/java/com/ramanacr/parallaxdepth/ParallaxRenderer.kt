@@ -33,6 +33,8 @@ data class Layer(
     val depthMapPath: String? = null,
     /** Changes when the file is rewritten, so the scene reloads. */
     val version: Long = 0L,
+    /** How far it moves (0..1.2), when that differs from its place in the drawing order. */
+    val move: Float = depth,
 )
 
 /**
@@ -181,6 +183,7 @@ class ParallaxRenderer(
         val depthTexture: Int = 0,
         val colors: ColorGrid? = null,
         val bytes: Long = 0,
+        val move: Float = depth,
     )
 
     /** A coarse colour map of a layer, for picking clock colours and effects. */
@@ -332,7 +335,7 @@ class ParallaxRenderer(
                 backDone = true
             }
             particlesUpTo(l.depth)
-            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.depth)
+            if (l.depthTexture != 0) drawDepthQuad(l) else drawQuad(l.texture, l.aspect, l.move)
         }
         if (!backDone) { particlesUpTo(CLOCK_DEPTH); drawClock(clockBack) }
         if (shown && clockFront.present) drawClock(clockFront)
@@ -400,10 +403,9 @@ class ParallaxRenderer(
         } else {
             sx = 1f; sy = screenAspect / l.aspect
         }
-        // Enough zoom for the farthest-moving pixel (depth 0 or 1 vs the focus).
-        val reach = max(focus, 1f - focus) * (MAX_SHIFT + PAGE_SHIFT / 2f)
-        sx *= (1f + reach) * globalZoom
-        sy *= (1f + reach) * globalZoom
+        val zoom = sceneZoom()
+        sx *= zoom
+        sy *= zoom
 
         // Screen-space movement per unit of parallax, as in drawQuad.
         val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
@@ -429,7 +431,7 @@ class ParallaxRenderer(
     /** A clock strip: full width, top..top+height, moving with the clock's depth. */
     private fun drawClock(strip: ClockTex) {
         val parallax = CLOCK_DEPTH - focus
-        val zoom = (1f + abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)) * globalZoom
+        val zoom = CLOCK_ZOOM * globalZoom
         val page = if (pageScrollEnabled) (smoothPage - 0.5f) else 0f
         val ox = -smoothX * parallax * MAX_SHIFT * intensity - page * parallax * PAGE_SHIFT
         val oy = smoothY * parallax * MAX_SHIFT * intensity
@@ -441,12 +443,22 @@ class ParallaxRenderer(
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
+    /**
+     * The zoom that hides the picture's edges however far a layer moves. It is the same for all
+     * layers and for every pivot: with a zoom of its own, the subject would shrink away from its
+     * place in the background, showing the filled-in gap around it, when the pivot moves towards it.
+     */
+    private fun sceneZoom(): Float {
+        val nearest = max(1f, imageLayers.maxOfOrNull { it.move } ?: 1f)
+        val page = if (pageScrollEnabled) PAGE_SHIFT / 2f else 0f
+        return (1f + nearest * (MAX_SHIFT * intensity + page)) * globalZoom
+    }
+
     private fun drawQuad(texture: Int, aspect: Float, depth: Float) {
         // Signed distance from the focus plane decides direction and amount.
         val parallax = depth - focus
-        val reach = abs(parallax) * (MAX_SHIFT + PAGE_SHIFT / 2f)
 
-        // Cover the screen, then zoom just enough that edges never show.
+        // Cover the screen, then zoom so that edges never show.
         var sx: Float
         var sy: Float
         if (aspect > screenAspect) {
@@ -454,7 +466,7 @@ class ParallaxRenderer(
         } else {
             sx = 1f; sy = screenAspect / aspect
         }
-        val zoom = (1f + reach) * globalZoom
+        val zoom = sceneZoom()
         sx *= zoom
         sy *= zoom
 
@@ -627,7 +639,7 @@ class ParallaxRenderer(
                 map.recycle()
             }
         }
-        return LayerGl(layer.depth, texture, aspect, depthTexture, colors, bytes)
+        return LayerGl(layer.depth, texture, aspect, depthTexture, colors, bytes, layer.move)
     }
 
     private fun colorGrid(bmp: Bitmap): ColorGrid {
@@ -710,6 +722,9 @@ class ParallaxRenderer(
 
         /** Largest tilt shift for a layer 1.0 away from the focus, in clip units (2 = screen width). */
         private const val MAX_SHIFT = 0.12f
+
+        /** The clock is drawn slightly larger than its nominal size, whatever the pivot. */
+        private const val CLOCK_ZOOM = 1.051f
 
         /** Extra sideways shift across all home-screen pages. */
         private const val PAGE_SHIFT = 0.10f

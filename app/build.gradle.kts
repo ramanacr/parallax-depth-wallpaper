@@ -25,8 +25,8 @@ android {
         minSdk = 26
         // Google Play requires API 36 for new apps and updates from 31 Aug 2026.
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.6.0"
+        versionCode = 14
+        versionName = "2.7.0"
     }
 
     signingConfigs {
@@ -52,16 +52,36 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
-            // GitHub builds show the sponsor link; the Play build doesn't (Play payments policy).
-            buildConfigField("boolean", "SHOW_SPONSOR", "true")
         }
         release {
-            buildConfigField("boolean", "SHOW_SPONSOR", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (releaseStoreFile != null) signingConfig = signingConfigs.getByName("release")
         }
+    }
+
+    // Where the app is published. The code that differs is in src/play and src/fdroid.
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") {
+            dimension = "store"
+            isDefault = true
+            // The Play release leaves out the sponsor link (Play payments policy).
+            buildConfigField("boolean", "SHOW_SPONSOR", "DEBUG")
+        }
+        // Only free software: no ML Kit or Google Play services. See docs/FDROID.md.
+        create("fdroid") {
+            dimension = "store"
+            buildConfigField("boolean", "SHOW_SPONSOR", "true")
+            // Leaves out 32-bit x86 (almost no phones), which would add 6.6 MB.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        }
+    }
+
+    // F-Droid rejects APKs with this block: it is encrypted so that only Google can read it.
+    dependenciesInfo {
+        includeInApk = false
     }
 
     compileOptions {
@@ -91,9 +111,11 @@ android {
 
 dependencies {
     // On-device subject cut-out for the user's own photos (model delivered by Google Play services).
-    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
-    // On-device depth maps (MiDaS v2.1 small; the model is downloaded on first use).
+    // Play build only: it isn't free software. The F-Droid build runs a bundled model on LiteRT.
+    "playImplementation"("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    // On-device depth maps (Depth Anything V2 Small; the model is downloaded on first use).
     // LiteRT: the TensorFlow Lite runtime under its new name (same org.tensorflow.lite API).
+    // Stay on 1.x: litert 2.x pulls in Google Play's ai-delivery library, which F-Droid rejects.
     implementation("com.google.ai.edge.litert:litert:1.4.2")
 
     // UI: Jetpack Compose (Material 3).

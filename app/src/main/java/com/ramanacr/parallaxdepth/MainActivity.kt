@@ -2,6 +2,7 @@ package com.ramanacr.parallaxdepth
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -33,7 +34,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var state: AppState
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // The app is always dark, so the system bars need light icons in light mode too.
+        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
         state = AppState(this)
         setContent { AppTheme { AppRoot(state) } }

@@ -1,0 +1,17 @@
+Parallax Depth turns your pictures into a live wallpaper that moves in 3D as you tilt your phone. The date and time sit behind the subject, like a magazine cover.
+
+<ul>
+<li><b>3D from any photo:</b> near things move more than far ones.</li>
+<li><b>Clock behind the subject:</b> the subject is cut out on your phone, and you can fix the cut with a brush or a magic lasso that snaps to edges.</li>
+<li><b>Your own layers:</b> loop around things in the photo to give each its own depth.</li>
+<li><b>Two clock styles:</b> a digital clock, or an airport split-flap board that really flips.</li>
+<li><b>Studio:</b> 8 time formats, about 100 open-licensed fonts, gradients, strokes, shadows and transforms. The date is styled on its own.</li>
+<li><b>Live effects:</b> snow, rain, fireflies, light dust or petals between the layers.</li>
+<li><b>Library:</b> each scene remembers its own clock and depth settings.</li>
+<li><b>Auto wallpaper:</b> move through your favourite scenes on a timer or at every unlock.</li>
+<li><b>Easy on the battery:</b> nothing is drawn while your phone is still, unless a live effect is on.</li>
+</ul>
+
+Your photos are processed on your phone and are never uploaded. There are no accounts, ads or analytics.
+
+<b>Network use:</b> the subject finder is built in and works offline. For full 3D depth, the app can download a depth model (Depth Anything V2 Small, Apache-2.0, 51 MB) once from this project's GitHub repository. It asks first, and works without it.

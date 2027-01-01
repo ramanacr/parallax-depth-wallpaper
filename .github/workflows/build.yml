@@ -39,7 +39,7 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          ./gradlew assembleDebug testDebugUnitTest bundleRelease --stacktrace 2>&1 | tee build.log
+          ./gradlew assemblePlayDebug testPlayDebugUnitTest bundlePlayRelease testFdroidDebugUnitTest assembleFdroidRelease --stacktrace 2>&1 | tee build.log
 
       # Turn compiler errors and failed tests into annotations, which are
       # readable through the public API without opening the logs.
@@ -54,9 +54,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/play/debug/app-play-debug.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: app-release-bundle
-          path: app/build/outputs/bundle/release/app-release.aab
+          path: app/build/outputs/bundle/playRelease/app-play-release.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-fdroid-release
+          path: app/build/outputs/apk/fdroid/release/*.apk

@@ -2,10 +2,10 @@ package com.ramanacr.parallaxdepth
 
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The user's corrections to a cut-out, one byte per pixel of the original photo:
@@ -34,8 +34,6 @@ object CutEdits {
     /** A rectangle of pixels, right and bottom exclusive. */
     data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val isEmpty get() = right <= left || bottom <= top
-        fun union(o: Box?): Box = if (o == null || o.isEmpty) this else if (isEmpty) o
-            else Box(min(left, o.left), min(top, o.top), max(right, o.right), max(bottom, o.bottom))
     }
 
     /**
@@ -44,35 +42,47 @@ object CutEdits {
      * erase towards background; a full-strength dab overrides an earlier opposite one.
      * Returns the pixels touched.
      */
-    fun dab(edits: ByteArray, w: Int, h: Int, cx: Float, cy: Float, radius: Float, restore: Boolean): Box {
-        val r = max(radius, 0.5f)
-        val x0 = max(0, floor(cx - r).toInt()); val x1 = min(w, ceil(cx + r).toInt() + 1)
-        val y0 = max(0, floor(cy - r).toInt()); val y1 = min(h, ceil(cy + r).toInt() + 1)
-        val solid = r * 0.66f
-        for (y in y0 until y1) for (x in x0 until x1) {
-            val d = hypot(x + 0.5f - cx, y + 0.5f - cy)
-            if (d > r) continue
-            val f = if (d <= solid) 1f else 1f - (d - solid) / (r - solid)
-            val i = y * w + x
-            val e = edits[i].toInt() and 0xFF
-            val target = if (restore) 255 else 0
-            // Move towards the target by f, but never back past what an earlier dab did.
-            val v = (e + (target - e) * f).roundToInt()
-            val next = if (restore) max(e, v) else min(e, v)
-            edits[i] = next.coerceIn(0, 255).toByte()
+    fun dab(edits: ByteArray, w: Int, h: Int, cx: Float, cy: Float, radius: Float, restore: Boolean): Box =
+        line(edits, w, h, cx, cy, cx, cy, radius, restore)
+
+    /** Calls [f] with the index in a picture [w] wide and the strength (0..1) of each selected pixel. */
+    inline fun forSelected(w: Int, sel: MagicLasso.Selection, f: (Int, Float) -> Unit) {
+        val b = sel.box
+        val bw = b.right - b.left
+        for (y in b.top until b.bottom) for (x in b.left until b.right) {
+            val s = sel.mask[(y - b.top) * bw + x - b.left].toInt() and 0xFF
+            if (s != 0) f(y * w + x, s / 255f)
         }
-        return Box(x0, y0, x1, y1)
     }
 
-    /** Dabs along a line, close enough together that the stroke is smooth. */
+    /** The same along a line. */
     fun line(edits: ByteArray, w: Int, h: Int, x0: Float, y0: Float, x1: Float, y1: Float, radius: Float, restore: Boolean): Box {
-        val len = hypot(x1 - x0, y1 - y0)
-        val steps = max(1, ceil(len / max(1f, radius / 3f)).toInt())
-        var box = Box(0, 0, 0, 0)
-        for (k in 1..steps) {
-            val t = k / steps.toFloat()
-            box = box.union(dab(edits, w, h, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, radius, restore))
+        val target = if (restore) 255 else 0
+        return stroke(w, h, x0, y0, x1, y1, radius) { i, f ->
+            val e = edits[i].toInt() and 0xFF
+            edits[i] = (e + (target - e) * f).roundToInt().coerceIn(0, 255).toByte()
         }
-        return box
+    }
+
+    /**
+     * Calls [f] once for each pixel under a stroke from ([x0], [y0]) to ([x1], [y1]), with the brush's
+     * strength there (0..1). One pass over the stroke, so a wide brush stays quick.
+     */
+    inline fun stroke(w: Int, h: Int, x0: Float, y0: Float, x1: Float, y1: Float, radius: Float, f: (Int, Float) -> Unit): Box {
+        val r = max(radius, 0.5f)
+        val left = max(0, floor(min(x0, x1) - r).toInt()); val right = min(w, ceil(max(x0, x1) + r).toInt() + 1)
+        val top = max(0, floor(min(y0, y1) - r).toInt()); val bottom = min(h, ceil(max(y0, y1) + r).toInt() + 1)
+        val solid = r * 0.66f
+        val dx = x1 - x0; val dy = y1 - y0
+        val len2 = dx * dx + dy * dy
+        for (y in top until bottom) for (x in left until right) {
+            val px = x + 0.5f - x0; val py = y + 0.5f - y0
+            val t = if (len2 == 0f) 0f else min(1f, max(0f, (px * dx + py * dy) / len2))
+            val ex = px - t * dx; val ey = py - t * dy
+            val d2 = ex * ex + ey * ey
+            if (d2 > r * r) continue
+            f(y * w + x, if (d2 <= solid * solid) 1f else 1f - (sqrt(d2) - solid) / (r - solid))
+        }
+        return Box(left, top, right, bottom)
     }
 }

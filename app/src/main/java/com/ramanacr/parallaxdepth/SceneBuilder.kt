@@ -9,9 +9,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -19,7 +16,7 @@ import kotlin.math.roundToInt
 
 /**
  * Turns one of the user's photos into wallpaper layers:
- *  - finds the main subject on-device (ML Kit subject segmentation),
+ *  - finds the main subject on-device ([SubjectFinder]: ML Kit in the Play build, U²-Net-P in the F-Droid build),
  *  - fills the hole it leaves in the background, so nothing doubles when the layers move,
  *  - places the clock so the subject overlaps the digits, and picks light or dark text.
  */
@@ -40,6 +37,7 @@ class SceneBuilder(context: Context) {
 
     private val appContext = context.applicationContext
     private val store = SceneStore(appContext)
+    private val finder = SubjectFinder(appContext)
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -54,19 +52,10 @@ class SceneBuilder(context: Context) {
                 return@execute
             }
 
-            val segmenter = SubjectSegmentation.getClient(
-                SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
-            )
-            segmenter.process(InputImage.fromBitmap(photo, 0))
-                .addOnSuccessListener(worker) { result ->
-                    finish(photo, result.foregroundBitmap, depth, null, done)
-                }
-                .addOnFailureListener(worker) { e ->
-                    // Usually the model is still downloading on first use.
-                    Log.w(TAG, "Subject segmentation failed", e)
-                    finish(photo, null, depth, "Couldn't find the subject yet (the model may still be downloading). Showing the clock on top; try again in a minute.", done)
-                }
-                .addOnCompleteListener(worker) { segmenter.close() }
+            finder.find(photo, worker) { foreground, error ->
+                if (error != null) Log.w(TAG, "Subject segmentation failed", error)
+                finish(photo, foreground, depth, if (error != null) SubjectFinder.FAILED_NOTE else null, done)
+            }
         }
     }
 
@@ -102,9 +91,10 @@ class SceneBuilder(context: Context) {
 
     /**
      * Redoes a scene's cut from its kept original, with the user's [edits] (saved
-     * with it; null or blank clears them). [done] gets true when there is a subject.
+     * with it; null or blank clears them) and their [own] layers. [done] gets true when
+     * there is a subject or a layer.
      */
-    fun recut(id: String, edits: ByteArray?, depth: DepthEstimator?, done: (Result<Boolean>) -> Unit) {
+    fun recut(id: String, edits: ByteArray?, own: List<OwnLayers.Mask>, depth: DepthEstimator?, done: (Result<Boolean>) -> Unit) {
         worker.execute {
             val result = runCatching {
                 val dir = store.get(id)?.takeIf { it.canEditCut }?.folder ?: error("This wallpaper has no original photo")
@@ -112,15 +102,19 @@ class SceneBuilder(context: Context) {
                 val photo = decodeOriginal(dir) ?: error("Unreadable original")
                 if (edits == null || CutEdits.isBlank(edits)) editsFile.delete()
                 else saveGrey(editsFile, edits, photo.width, photo.height)
+                for (k in 0 until OwnLayers.MAX) File(dir, SceneStore.ownMask(k)).delete()
+                val used = own.filterNot { it.isEmpty }
+                used.forEachIndexed { k, m -> saveGrey(File(dir, SceneStore.ownMask(k)), m.alpha, photo.width, photo.height) }
+                SceneStore.writeOwnDepths(dir, used.map { it.depth })
                 recutBlocking(dir, photo, depth)
-                File(dir, SceneStore.FRONT).exists()
+                File(dir, SceneStore.FRONT).exists() || used.isNotEmpty()
             }
             main.post { done(result) }
         }
     }
 
-    /** What the cut editor needs: the photo, the automatic matte and the saved edits. */
-    class CutSource(val photo: Bitmap, val matte: ByteArray, val edits: ByteArray)
+    /** What the cut editor needs: the photo, the automatic matte, the saved edits and the user's own layers. */
+    class CutSource(val photo: Bitmap, val matte: ByteArray, val edits: ByteArray, val own: List<OwnLayers.Mask>)
 
     /** Blocking; call off the main thread. */
     fun loadCutSource(id: String): CutSource? {
@@ -132,7 +126,7 @@ class SceneBuilder(context: Context) {
         if (!matteFile.exists()) recutBlocking(dir, photo, null)
         val matte = loadGrey(matteFile, w, h) ?: ByteArray(w * h)
         val edits = loadGrey(File(dir, SceneStore.EDITS), w, h) ?: CutEdits.blank(w * h)
-        return CutSource(photo, matte, edits)
+        return CutSource(photo, matte, edits, loadOwn(dir, w, h))
     }
 
     /** Blocking. Rebuilds front, back, matte, thumbnail (and depth when given) from the kept originals. */
@@ -141,16 +135,21 @@ class SceneBuilder(context: Context) {
         val h = photo.height
         val seg = loadGrey(File(dir, SceneStore.SEG), w, h) ?: ByteArray(w * h)
         val edits = loadGrey(File(dir, SceneStore.EDITS), w, h)
-        cut(dir, photo, seg, edits, depth)
+        cut(dir, photo, seg, edits, depth, loadOwn(dir, w, h))
     }
+
+    private fun loadOwn(dir: File, w: Int, h: Int): List<OwnLayers.Mask> =
+        SceneStore.readOwnDepths(dir).mapIndexedNotNull { k, d ->
+            loadGrey(File(dir, SceneStore.ownMask(k)), w, h)?.let { OwnLayers.Mask(it, d) }
+        }
 
     /**
      * Makes and saves the layers: refined cut-out ([MatteRefine]) with the user's edits,
-     * the background behind it, the thumbnail and (with [depth]) the depth map.
+     * the user's [own] layers, the background behind them, the thumbnail and (with [depth]) the depth map.
      * Each file is written under a temporary name first, so a running wallpaper never
      * reads half a file. Returns the background.
      */
-    private fun cut(dir: File, photo: Bitmap, seg: ByteArray, edits: ByteArray?, depth: DepthEstimator?): Bitmap {
+    private fun cut(dir: File, photo: Bitmap, seg: ByteArray, edits: ByteArray?, depth: DepthEstimator?, own: List<OwnLayers.Mask> = emptyList()): Bitmap {
         val w = photo.width
         val h = photo.height
         val t0 = android.os.SystemClock.uptimeMillis()
@@ -160,7 +159,8 @@ class SceneBuilder(context: Context) {
         val img = IntArray(w * h).also { photo.getPixels(it, 0, w, 0, 0, w, h) }
         val sub = IntArray(w * h) { (seg[it].toInt() and 0xFF) shl 24 }
         val refined = try {
-            MatteRefine.refine(img, sub, w, h, edits)
+            // The own layers count as subject here, so the background is filled in behind them too.
+            MatteRefine.refine(img, sub, w, h, OwnLayers.withEdits(own, edits))
         } catch (e: OutOfMemoryError) {
             Diagnostics.error(context, TAG, "Not enough memory to refine the cut; using the plain one", e)
             null
@@ -180,7 +180,16 @@ class SceneBuilder(context: Context) {
             back = if (front != null) BackgroundFill.behind(photo, front) else photo
         }
 
-        if (front != null) writeAtomic(File(dir, SceneStore.FRONT)) { front.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        for (k in 0 until OwnLayers.MAX) File(dir, SceneStore.ownImage(k)).delete()
+        // Without own layers the subject is all of the front; otherwise it is what they leave over.
+        val subject = if (own.isEmpty() || refined == null) front else try {
+            splitOwn(dir, img, refined, own, edits, w, h)
+        } catch (e: OutOfMemoryError) {
+            Diagnostics.error(context, TAG, "Not enough memory for the user's layers; keeping one cut-out", e)
+            for (k in 0 until OwnLayers.MAX) File(dir, SceneStore.ownImage(k)).delete()
+            front
+        }
+        if (subject != null) writeAtomic(File(dir, SceneStore.FRONT)) { subject.compress(Bitmap.CompressFormat.PNG, 100, it) }
         else File(dir, SceneStore.FRONT).delete()
         writeAtomic(File(dir, SceneStore.THUMB)) { SceneStore.thumbnail(back, front).compress(Bitmap.CompressFormat.JPEG, 85, it) }
         // Depth: a depth map, and the background split into planes by depth when it has clear steps.
@@ -217,6 +226,17 @@ class SceneBuilder(context: Context) {
         // Written last: a folder counts as a scene once back.jpg exists.
         writeAtomic(File(dir, SceneStore.BACK)) { far.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         return back
+    }
+
+    /** Saves the picture of each own layer; returns what is left for the subject, or null if nothing is. */
+    private fun splitOwn(dir: File, img: IntArray, refined: MatteRefine.Result, own: List<OwnLayers.Mask>, edits: ByteArray?, w: Int, h: Int): Bitmap? {
+        var subject: Bitmap? = null
+        OwnLayers.split(img, refined.front, refined.matte, edits, own, w, h) { k, px ->
+            val bmp = if (px.any { (it ushr 24) > 8 }) Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888) else null
+            if (k == own.size) subject = bmp
+            else if (bmp != null) writeAtomic(File(dir, SceneStore.ownImage(k))) { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        return subject
     }
 
     /** The alpha channel of [bmp], scaled to w×h, one byte per pixel. */
@@ -309,7 +329,7 @@ class SceneBuilder(context: Context) {
 
     companion object {
         /** Bump when the cut gets better: scenes with a kept original are redone once. */
-        const val CUT_VERSION = 6
+        const val CUT_VERSION = 7
 
         /** Saves one byte per pixel as a grey PNG. */
         fun saveGrey(file: File, values: ByteArray, w: Int, h: Int) {

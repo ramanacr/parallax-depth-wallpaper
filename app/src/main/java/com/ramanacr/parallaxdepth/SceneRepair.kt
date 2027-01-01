@@ -31,9 +31,9 @@ object SceneRepair {
             if (entry.canEditCut) {
                 val dir = entry.folder!!
                 if (File(dir, SceneStore.cutMarker(SceneBuilder.CUT_VERSION)).exists()) continue
-                // A scene with 3D depth waits until the depth model is there, so it keeps its depth.
+                // A scene that has 3D depth waits until the depth model is there, so it keeps its depth.
                 val wantsDepth = entry.depth != null || use3d
-                if (wantsDepth && depth?.isModelReady != true) continue
+                if (entry.depth != null && depth?.isModelReady != true) continue
                 runCatching {
                     val photo = SceneBuilder.decodeOriginal(dir) ?: return@runCatching
                     val b = builder ?: SceneBuilder(context).also { builder = it }
