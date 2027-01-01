@@ -24,6 +24,30 @@ object OwnLayers {
         val isEmpty get() = alpha.all { it.toInt() == 0 }
     }
 
+    /**
+     * Moves pixels into ([add]) or out of layer [target], or the subject's [edits] if it is -1, in the editor.
+     * The other layers are hidden there, so what is in them stays as it is.
+     */
+    class Marker(private val edits: ByteArray, private val alphas: Array<ByteArray>, private val target: Int, private val add: Boolean) {
+
+        /** Moves pixel [i] by [s] (0..1). */
+        fun mark(i: Int, s: Float) {
+            var free = 255
+            for (k in alphas.indices) if (k != target) free -= alphas[k][i].toInt() and 0xFF
+            if (free <= 0 && (add || target < 0)) return
+            if (target < 0) edits[i] = towards(edits[i], if (add) 255 else 0, s * free / 255f).toByte()
+            else {
+                val a = alphas[target]
+                a[i] = (if (add) max(a[i].toInt() and 0xFF, min(free, towards(a[i], 255, s))) else towards(a[i], 0, s)).toByte()
+            }
+        }
+
+        private fun towards(b: Byte, to: Int, s: Float): Int {
+            val v = b.toInt() and 0xFF
+            return (v + (to - v) * s).roundToInt()
+        }
+    }
+
     /** How far (fraction of width) a layer continues behind a nearer one, so no gap opens when they move. */
     private const val UNDER = 0.05f
 

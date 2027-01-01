@@ -68,4 +68,25 @@ class OwnLayersTest {
         assertEquals(255, edits[65].toInt() and 0xFF)
         assertEquals(0, edits[40].toInt() and 0xFF)
     }
+
+    @Test
+    fun markingLeavesTheOtherLayersAlone() {
+        val edits = CutEdits.blank(3)
+        // In the first layer: all of pixel 0, a quarter of pixel 1, nothing of pixel 2.
+        val one = byteArrayOf(-1, 64, 0)
+        val two = ByteArray(3)
+        fun mark(target: Int, add: Boolean) = OwnLayers.Marker(edits, arrayOf(one, two), target, add).let { for (i in 0..2) it.mark(i, 1f) }
+        fun values(a: ByteArray) = a.map { it.toInt() and 0xFF }
+
+        mark(1, true)
+        assertEquals(listOf(0, 191, 255), values(two))
+        assertEquals(listOf(255, 64, 0), values(one))
+        mark(-1, false)
+        assertEquals("under a layer the subject is left as it is", CutEdits.NEUTRAL, values(edits)[0])
+        mark(1, false)
+        assertEquals(listOf(0, 0, 0), values(two))
+        assertEquals(listOf(255, 64, 0), values(one))
+        mark(-1, false)
+        assertEquals(0, values(edits)[2])
+    }
 }

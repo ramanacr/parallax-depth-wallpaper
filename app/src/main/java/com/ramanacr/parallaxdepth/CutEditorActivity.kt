@@ -85,7 +85,7 @@ import kotlin.math.roundToInt
 
 /**
  * Touch-up for a wallpaper's cut-out. The photo is shown with everything that is
- * *not* subject dimmed; Erase takes parts out of the subject, Restore puts
+ * *not* subject dimmed (or, for a layer, all but that layer); Erase takes parts out of the subject, Restore puts
  * them back in. Things can also be put in layers of their own, each with its own
  * depth ([OwnLayers]). Both work with a brush, with the magic lasso (a loose
  * loop that snaps to the thing inside it, [MagicLasso]) or with the magnetic lasso
@@ -231,6 +231,7 @@ class CutModel(src: SceneBuilder.CutSource) {
     var version by mutableIntStateOf(0)
     /** The layer being painted, or null for the subject. */
     var target by mutableStateOf<EditLayer?>(null)
+        private set
     /** Paint into the target (Restore, or Add for a layer) rather than out of it. */
     var restore by mutableStateOf(false)
     var tool by mutableStateOf(CutTool.BRUSH)
@@ -256,6 +257,13 @@ class CutModel(src: SceneBuilder.CutSource) {
 
     init { refresh(all()) }
 
+    /** Goes over to the subject (null) or a layer. Only that one is shown clear, so the overlay changes. */
+    fun edit(layer: EditLayer?) {
+        target = layer
+        restore = layer != null
+        refresh(all())
+    }
+
     private fun all() = CutEdits.Box(0, 0, w, h)
 
     private fun remember() {
@@ -277,26 +285,7 @@ class CutModel(src: SceneBuilder.CutSource) {
         changed = true
     }
 
-    private fun marker() = Marker(edits, layers.map { it.alpha }.toTypedArray(), layers.indexOf(target), restore)
-
-    /** Moves pixels into or out of the target. Holds plain copies: reading Compose state for every pixel is slow. */
-    private class Marker(val edits: ByteArray, val alphas: Array<ByteArray>, val target: Int, val restore: Boolean) {
-
-        /** Moves pixel [i] by [s] (0..1). It is in one place at a time. */
-        fun mark(i: Int, s: Float) {
-            if (target < 0) edits[i] = towards(edits[i], if (restore) 255 else 0, s)
-            for (k in alphas.indices) {
-                val a = alphas[k]
-                if (restore) a[i] = towards(a[i], if (k == target) 255 else 0, s)
-                else if (k == target) a[i] = towards(a[i], 0, s)
-            }
-        }
-
-        private fun towards(b: Byte, to: Int, s: Float): Byte {
-            val v = b.toInt() and 0xFF
-            return (v + (to - v) * s).roundToInt().toByte()
-        }
-    }
+    private fun marker() = OwnLayers.Marker(edits, layers.map { it.alpha }.toTypedArray(), layers.indexOf(target), restore)
 
     fun endStroke() { strokeStarted = false }
 
@@ -312,9 +301,12 @@ class CutModel(src: SceneBuilder.CutSource) {
         // Taken out of something: the thing is part of that. Put in a layer: it is probably part of the cut-out.
         // Restored: it is something the automatic cut missed, so that is no help.
         val from = target?.alpha?.takeIf { !restore }
+        // What is in another layer is hidden and stays there, so it is not what is meant.
+        val others = layers.filter { it !== target }.map { it.alpha }.toTypedArray()
         val hint = if (target == null && restore) null else ByteArray(bw * bh) {
             val i = (box.top + it / bw) * w + box.left + it % bw
-            from?.get(i) ?: (CutEdits.apply((matte[i].toInt() and 0xFF) / 255f, edits[i]) * 255f).roundToInt().toByte()
+            from?.get(i) ?: if (others.any { a -> a[i] < 0 }) 0 // 128 or more
+            else (CutEdits.apply((matte[i].toInt() and 0xFF) / 255f, edits[i]) * 255f).roundToInt().toByte()
         }
         return MagicLasso.select(px, box, xs, ys, hint)
     }
@@ -353,8 +345,7 @@ class CutModel(src: SceneBuilder.CutSource) {
         val color = LAYER_COLORS.first { c -> layers.none { it.color == c } }
         val layer = EditLayer(ByteArray(w * h), OwnLayers.NEW_DEPTH, color)
         layers = layers + layer
-        target = layer
-        restore = true
+        edit(layer)
         if (tool == CutTool.BRUSH) tool = CutTool.MAGIC
     }
 
@@ -402,17 +393,19 @@ class CutModel(src: SceneBuilder.CutSource) {
         if (rw <= 0 || rh <= 0) return
         val px = IntArray(rw * rh)
         val alphas = layers.map { it.alpha }.toTypedArray()
-        val tints = layers.map { (0x80 shl 24) or (it.color.toArgb() and 0xFFFFFF) }.toIntArray()
+        val tints = layers.map { HIDDEN or (mix(it.color.toArgb() shr 16) shl 16) or (mix(it.color.toArgb() shr 8) shl 8) or mix(it.color.toArgb()) }.toIntArray()
+        val shown = layers.indexOf(target)
         for (oy in 0 until rh) {
             val y = min(h - 1, ((oy0 + oy + 0.5f) / scale).toInt())
             for (ox in 0 until rw) {
                 val x = min(w - 1, ((ox0 + ox + 0.5f) / scale).toInt())
                 val i = y * w + x
-                val a = CutEdits.apply((matte[i].toInt() and 0xFF) / 255f, edits[i])
-                // Not subject: dim with a cool tint. Subject: clear. A layer: tinted in its own colour.
-                val dim = ((1f - a) * 185f).roundToInt()
+                val a = if (shown >= 0) (alphas[shown][i].toInt() and 0xFF) / 255f else CutEdits.apply((matte[i].toInt() and 0xFF) / 255f, edits[i])
+                // What is being edited: clear. The rest: dimmed with a cool tint, less so while filling
+                // a layer, as the things to put in it must be seen. In another layer: hidden, in a hint of its colour.
+                val dim = ((1f - a) * if (shown >= 0) 155f else 185f).roundToInt()
                 var c = (dim shl 24) or 0x0A0E1E
-                for (k in alphas.indices) if (alphas[k][i] < 0) c = tints[k] // 128 or more
+                for (k in alphas.indices) if (k != shown && alphas[k][i] < 0) c = tints[k] // 128 or more
                 px[oy * rw + ox] = c
             }
         }
@@ -421,6 +414,10 @@ class CutModel(src: SceneBuilder.CutSource) {
     }
 
     private companion object {
+        /** How much of another layer is covered, and its colour darkened for that. */
+        const val HIDDEN = 0xE6 shl 24
+        fun mix(c: Int) = (c and 0xFF) / 8 + 4
+
         val LAYER_COLORS = listOf(Color(0xFF3FA9F5), Color(0xFFE858C8), Color(0xFF58D68D))
         const val UNDO_BYTES = 48L * 1024 * 1024
     }
@@ -466,14 +463,14 @@ private fun CutEditor(m: CutModel, onClose: () -> Unit, onSelect: (() -> MagicLa
                     m.tool == CutTool.MAGNETIC -> "Lift and go on whenever you like. Come back to the start, or tap Done."
                     m.tool == CutTool.MAGIC && layer == null -> "Loop loosely around something to ${if (m.restore) "restore" else "erase"} it. Two fingers zoom."
                     m.tool == CutTool.MAGIC -> "Loop loosely around something to ${if (m.restore) "put it in" else "take it out of"} this layer. Two fingers zoom."
-                    else -> "One finger paints, two fingers zoom. Dimmed = background."
+                    else -> if (layer == null) "One finger paints, two fingers zoom. Dimmed = not subject." else "One finger paints, two fingers zoom. Dimmed = not in this layer."
                 },
                 fontSize = 13.sp, color = Color(0xFFB0B4BE), minLines = 2, maxLines = 2,
             )
             // What is being edited: the subject, or a layer of its own.
             ChipRow {
-                ToolChip("Subject", layer == null) { if (!m.busy && layer != null) { m.target = null; m.restore = false } }
-                m.layers.forEachIndexed { i, l -> ToolChip("Layer ${i + 1}", layer === l, l.color) { if (!m.busy) { m.target = l; m.restore = true } } }
+                ToolChip("Subject", layer == null) { if (!m.busy && layer != null) m.edit(null) }
+                m.layers.forEachIndexed { i, l -> ToolChip("Layer ${i + 1}", layer === l, l.color) { if (!m.busy) m.edit(l) } }
                 if (m.layers.size < OwnLayers.MAX) ToolChip("+ Layer", false) { if (!m.busy) m.addLayer() }
             }
             ChipRow {
